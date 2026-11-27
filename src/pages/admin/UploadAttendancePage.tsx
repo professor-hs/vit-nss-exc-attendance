@@ -8,6 +8,7 @@ import type {
   SemesterRecord,
 } from '@shared/types';
 import { parseManualRegistrationNumbers } from '@shared/validation';
+import { MarkedAttendancePanel } from '@/components/admin/MarkedAttendancePanel';
 import { AlertBanner } from '@/components/common/AlertBanner';
 import {
   IconCheck,
@@ -43,7 +44,8 @@ export function UploadAttendancePage() {
   const [loadingEvents, setLoadingEvents] = useState(true);
   const [selectedEventId, setSelectedEventId] = useState('');
 
-  const [method, setMethod] = useState<'csv' | 'manual'>('csv');
+  const [method, setMethod] = useState<'csv' | 'manual' | 'marked'>('csv');
+  const [markedRefreshKey, setMarkedRefreshKey] = useState(0);
   const [manualText, setManualText] = useState('');
   const [csvFileName, setCsvFileName] = useState('');
   const [csvRegNos, setCsvRegNos] = useState<string[]>([]);
@@ -220,12 +222,13 @@ export function UploadAttendancePage() {
       return;
     }
 
+    const uploadSource: 'csv' | 'manual' = method === 'manual' ? 'manual' : 'csv';
     setPreviewing(true);
     try {
       const result = await api.previewAttendanceUpload({
         eventId: selectedEventId,
         registrationNumbers: list,
-        source: method,
+        source: uploadSource,
       });
       setPreview(result);
     } catch (err) {
@@ -239,6 +242,7 @@ export function UploadAttendancePage() {
     if (!preview || !selectedEventId) return;
 
     const list = getCurrentRegistrationNumbers();
+    const uploadSource: 'csv' | 'manual' = method === 'manual' ? 'manual' : 'csv';
     setRunningJob(true);
     setError(null);
 
@@ -246,7 +250,7 @@ export function UploadAttendancePage() {
       const initRes = await api.initAttendanceUploadJob({
         eventId: selectedEventId,
         registrationNumbers: list,
-        source: method,
+        source: uploadSource,
       });
 
       let latestJob = initRes.uploadJob;
@@ -271,6 +275,7 @@ export function UploadAttendancePage() {
       setManualText('');
       setCsvFileName('');
       setCsvRegNos([]);
+      setMarkedRefreshKey((k) => k + 1);
       await loadInitialData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to execute bulk attendance upload.');
@@ -504,9 +509,17 @@ export function UploadAttendancePage() {
                     <p className="text-xs text-subtle">Status</p>
                     <div className="mt-1 flex items-center gap-2">
                       <EventStatusBadge status={selectedEvent.status} />
-                      <span className="text-xs text-muted">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMethod('marked');
+                          setPreview(null);
+                        }}
+                        className="text-xs font-medium text-forest underline-offset-2 hover:underline"
+                        title="View or remove marked EXC attendance for this event"
+                      >
                         {(selectedEvent.attendanceCount ?? 0).toLocaleString()} EXC marked
-                      </span>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -516,7 +529,7 @@ export function UploadAttendancePage() {
             {/* Method Selector & Input */}
             <div className="card-padded space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-                <div className="inline-flex rounded-lg border border-line bg-canvas p-1">
+                <div className="inline-flex flex-wrap rounded-lg border border-line bg-canvas p-1">
                   <button
                     type="button"
                     disabled={runningJob}
@@ -547,6 +560,24 @@ export function UploadAttendancePage() {
                   >
                     Method A: Manual Entry
                   </button>
+                  <button
+                    type="button"
+                    disabled={runningJob || !selectedEvent}
+                    onClick={() => {
+                      setMethod('marked');
+                      setPreview(null);
+                    }}
+                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                      method === 'marked'
+                        ? 'bg-surface text-ink shadow-card'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    Marked Attendance
+                    {selectedEvent
+                      ? ` (${(selectedEvent.attendanceCount ?? 0).toLocaleString()})`
+                      : ''}
+                  </button>
                 </div>
 
                 {method === 'csv' && (
@@ -561,7 +592,40 @@ export function UploadAttendancePage() {
                 )}
               </div>
 
-              {method === 'manual' ? (
+              {method === 'marked' ? (
+                selectedEvent ? (
+                  <div className="space-y-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-ink">
+                        Marked EXC Attendance · {selectedEvent.eventName}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        Inspect students marked Present for this event, or remove individual,
+                        selected, or all marked attendance records. Removing attendance
+                        automatically deducts the event&rsquo;s credit hours from the
+                        student&rsquo;s summary without removing them from the roster.
+                      </p>
+                    </div>
+                    <MarkedAttendancePanel
+                      event={selectedEvent}
+                      refreshSignal={markedRefreshKey}
+                      onAttendanceChanged={(remainingCount) => {
+                        setEvents((prev) =>
+                          prev.map((evt) =>
+                            evt.eventId === selectedEvent.eventId
+                              ? { ...evt, attendanceCount: remainingCount }
+                              : evt
+                          )
+                        );
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <p className="text-xs text-subtle">
+                    Select an NSS event above to view or remove marked attendance.
+                  </p>
+                )
+              ) : method === 'manual' ? (
                 <div>
                   <label htmlFor="manualRegInput" className="label-text">
                     Student Register Numbers
@@ -622,33 +686,35 @@ export function UploadAttendancePage() {
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => void handlePreview()}
-                  disabled={previewing || runningJob || !selectedEventId}
-                  className="btn-primary"
-                >
-                  {previewing ? (
-                    <>
-                      <IconSpinner className="h-4 w-4" />
-                      Validating against Roster…
-                    </>
-                  ) : (
-                    <span>Validate &amp; Preview</span>
-                  )}
-                </button>
-                {preview && (
+              {method !== 'marked' && (
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => setPreview(null)}
-                    className="btn-secondary"
-                    disabled={runningJob}
+                    onClick={() => void handlePreview()}
+                    disabled={previewing || runningJob || !selectedEventId}
+                    className="btn-primary"
                   >
-                    Clear Preview
+                    {previewing ? (
+                      <>
+                        <IconSpinner className="h-4 w-4" />
+                        Validating against Roster…
+                      </>
+                    ) : (
+                      <span>Validate &amp; Preview</span>
+                    )}
                   </button>
-                )}
-              </div>
+                  {preview && (
+                    <button
+                      type="button"
+                      onClick={() => setPreview(null)}
+                      className="btn-secondary"
+                      disabled={runningJob}
+                    >
+                      Clear Preview
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Preview & Confirmation */}

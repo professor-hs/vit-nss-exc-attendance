@@ -67,6 +67,7 @@ export function AuditLogsPage() {
 
   const actionTypes = [
     'ATTENDANCE_UPLOADED',
+    'ATTENDANCE_REMOVED',
     'ATTENDANCE_BATCH_RETRIED',
     'EVENT_CREATED',
     'EVENT_UPDATED',

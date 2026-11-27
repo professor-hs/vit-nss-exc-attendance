@@ -190,17 +190,45 @@ export const api = {
       body: { eventId, action },
     }),
 
-  getEventAttendance: (params: { eventId: string; pageSize?: number; cursor?: string }) =>
+  getEventAttendance: (params: {
+    eventId: string;
+    search?: string;
+    pageSize?: number;
+    cursor?: string;
+  }) =>
     requestJson<{
       eventId: string;
       items: Array<
-        AttendanceRecord & { studentName?: string; email?: string; department?: string }
+        AttendanceRecord & {
+          studentName?: string;
+          programme?: string;
+          email?: string;
+          department?: string;
+          facultyName?: string;
+        }
       >;
       totalCount: number;
       pageSize: number;
       nextCursor: string | null;
       hasMore: boolean;
     }>('get-event-attendance', { query: params }),
+
+  removeEventAttendance: (params: {
+    eventId: string;
+    registrationNumbers?: string[];
+    removeAll?: boolean;
+  }) =>
+    requestJson<{
+      eventId: string;
+      semesterId: string;
+      removedCount: number;
+      remainingAttendanceCount: number;
+      removedRegistrationNumbers: string[];
+      message: string;
+    }>('upload-attendance', {
+      method: 'POST',
+      body: { mode: 'remove', ...params },
+    }),
 
   // High-Volume Bulk Attendance Upload (Preview, Job Init, Batch Step, Background Worker, Retry, Status)
   previewAttendanceUpload: (params: {

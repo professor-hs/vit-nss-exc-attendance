@@ -368,6 +368,7 @@ export function ManageEventsPage() {
       <EventParticipantsModal
         event={viewingEvent}
         onClose={() => setViewingEvent(null)}
+        onChanged={() => void loadEvents()}
       />
     </AdminLayout>
   );

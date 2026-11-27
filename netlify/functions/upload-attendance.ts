@@ -1,4 +1,5 @@
 import type { Handler } from '@netlify/functions';
+import { computePercentageFromCounters } from '../../shared/attendancePolicy';
 import {
   DEFAULT_SEMESTER_ID,
   type AttendanceRecord,
@@ -7,10 +8,12 @@ import {
   type AttendanceUploadPreview,
   type NssEvent,
   type StudentRosterEntry,
+  type StudentSummaryDoc,
   type UploadBatchDoc,
 } from '../../shared/types';
 import {
   buildAttendanceDocId,
+  buildStudentSummaryDocId,
   chunkArray,
   isValidVitRegistrationNumber,
   normalizeRegistrationNumber,
@@ -29,7 +32,9 @@ import {
   parseJsonBody,
   requireMethod,
 } from './lib/http';
+import { getAttendancePolicy } from './lib/policy';
 import { enforceRateLimit } from './lib/rateLimit';
+import { getSemesterById } from './lib/semesters';
 import {
   ensureSemesterExcReconciled,
   fetchDocsInChunks,
@@ -38,10 +43,11 @@ import {
 } from './lib/summaries';
 
 interface UploadAttendanceRequest {
-  mode?: 'preview' | 'init_job' | 'process_batch' | 'retry_failed';
+  mode?: 'preview' | 'init_job' | 'process_batch' | 'retry_failed' | 'remove';
   dryRun?: boolean; // Backward-compatible flag
   eventId?: string;
   registrationNumbers?: string[];
+  removeAll?: boolean;
   source?: 'manual' | 'csv';
   uploadId?: string;
   batchIndex?: number;
@@ -268,6 +274,191 @@ export const handler: Handler = async (event) => {
         uploadJob: latestJob,
         retriedCount: failedIndexes.length,
         message: `Retried ${failedIndexes.length} failed batch(es).`,
+      });
+    }
+
+    // MODE 2b: Remove marked attendance for one, multiple, or all students of an event
+    // Atomically deletes `attendance` docs, subtracts hours/counts from `studentSummaries`,
+    // recomputes exact `events.attendanceCount`, invalidates dashboard cache, and logs audit trail.
+    if (mode === 'remove') {
+      const eventId = (body.eventId ?? '').trim();
+      const removeAll = body.removeAll === true;
+      if (!eventId) {
+        throw new HttpError(400, 'Please select an event first.', 'MISSING_EVENT_ID');
+      }
+
+      const db = getAdminDb();
+      const eventRef = db.collection('events').doc(eventId);
+      const [eventSnap, policy] = await Promise.all([eventRef.get(), getAttendancePolicy()]);
+      if (!eventSnap.exists) {
+        throw new HttpError(404, 'Selected event was not found.', 'EVENT_NOT_FOUND');
+      }
+
+      const nssEvent = eventSnap.data() as NssEvent;
+      const eventSemesterId = (nssEvent.semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
+      const semesterDoc = await getSemesterById(eventSemesterId);
+      const eligibleEventCount = semesterDoc?.eligibleEventCount ?? 0;
+
+      const recordsToRemove: Array<{ docId: string; record: AttendanceRecord }> = [];
+
+      if (removeAll) {
+        const allAttSnap = await db
+          .collection('attendance')
+          .where('eventId', '==', eventId)
+          .get();
+        allAttSnap.docs.forEach((doc) => {
+          recordsToRemove.push({
+            docId: doc.id,
+            record: doc.data() as AttendanceRecord,
+          });
+        });
+      } else {
+        const rawRegNos = Array.isArray(body.registrationNumbers)
+          ? body.registrationNumbers
+          : [];
+        const uniqueRegNos = Array.from(
+          new Set(
+            rawRegNos
+              .map((r) => normalizeRegistrationNumber(String(r ?? '')))
+              .filter(Boolean)
+          )
+        );
+        if (uniqueRegNos.length === 0) {
+          throw new HttpError(
+            400,
+            'Select or enter at least one student registration number to remove.',
+            'MISSING_REG_NO'
+          );
+        }
+
+        const docIds = uniqueRegNos.map((regNo) => buildAttendanceDocId(eventId, regNo));
+        const existingMap = await fetchDocsInChunks<AttendanceRecord>('attendance', docIds);
+        existingMap.forEach((record, docId) => {
+          recordsToRemove.push({ docId, record });
+        });
+      }
+
+      if (recordsToRemove.length === 0) {
+        return jsonResponse(200, {
+          eventId,
+          semesterId: eventSemesterId,
+          removedCount: 0,
+          remainingAttendanceCount: Number(nssEvent.attendanceCount ?? 0),
+          removedRegistrationNumbers: [],
+          message: 'No matching marked attendance records were found for this event.',
+        });
+      }
+
+      const affectedRegNos = Array.from(
+        new Set(
+          recordsToRemove
+            .map((item) => normalizeRegistrationNumber(item.record.registrationNumber || ''))
+            .filter(Boolean)
+        )
+      );
+
+      const summaryIds = affectedRegNos.map((regNo) =>
+        buildStudentSummaryDocId(eventSemesterId, regNo)
+      );
+      const summaryMap = await fetchDocsInChunks<StudentSummaryDoc>(
+        'studentSummaries',
+        summaryIds
+      );
+
+      const now = new Date().toISOString();
+      // 180 records × 2 writes (delete attendance + update studentSummary) = 360 writes <= 500 limit
+      for (const chunk of chunkArray(recordsToRemove, 180)) {
+        const batch = db.batch();
+        for (const item of chunk) {
+          batch.delete(db.collection('attendance').doc(item.docId));
+
+          const regNo = normalizeRegistrationNumber(item.record.registrationNumber || '');
+          const summaryId = buildStudentSummaryDocId(eventSemesterId, regNo);
+          const prevSummary = summaryMap.get(summaryId);
+          if (prevSummary && item.record.attendanceStatus === 'Present') {
+            const removedHours = Number(item.record.creditHoursSnapshot) || 0;
+            const nextEventsAttended = Math.max(0, (prevSummary.eventsAttended ?? 0) - 1);
+            const nextTotalHours = Math.max(
+              0,
+              Math.round(((prevSummary.totalCreditHours ?? 0) - removedHours) * 100) / 100
+            );
+            const computed = computePercentageFromCounters({
+              eventsAttended: nextEventsAttended,
+              eligibleEventCount,
+              totalCreditHours: nextTotalHours,
+              policy,
+            });
+
+            batch.set(
+              db.collection('studentSummaries').doc(summaryId),
+              {
+                eventsAttended: nextEventsAttended,
+                totalCreditHours: nextTotalHours,
+                eligibleEventCount,
+                attendancePercentage: computed.attendancePercentage,
+                lastUpdated: now,
+              },
+              { merge: true }
+            );
+          }
+        }
+        await batch.commit();
+      }
+
+      // Recompute exact remaining count & hours on the event document so it never drifts
+      let remainingAttendanceCount = 0;
+      let remainingHours = 0;
+      if (!removeAll) {
+        const remainingSnap = await db
+          .collection('attendance')
+          .where('eventId', '==', eventId)
+          .select('attendanceStatus', 'creditHoursSnapshot')
+          .get();
+        remainingSnap.docs.forEach((doc) => {
+          if (doc.get('attendanceStatus') === 'Present') {
+            remainingAttendanceCount += 1;
+            remainingHours += Number(doc.get('creditHoursSnapshot')) || 0;
+          }
+        });
+      }
+      remainingHours = Math.round(remainingHours * 100) / 100;
+
+      await eventRef.set(
+        {
+          attendanceCount: remainingAttendanceCount,
+          totalHoursDistributed: remainingHours,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+
+      await invalidateDashboardCache(eventSemesterId);
+
+      const sampleList = affectedRegNos.slice(0, 5).join(', ');
+      const suffix = affectedRegNos.length > 5 ? ` +${affectedRegNos.length - 5} more` : '';
+      await recordAuditLog({
+        action: 'ATTENDANCE_REMOVED',
+        performedBy: authCtx.uid,
+        performedByEmail: authCtx.email,
+        eventId,
+        semesterId: eventSemesterId,
+        description: removeAll
+          ? `Cleared all ${recordsToRemove.length} marked attendance record(s) from "${nssEvent.eventName}".`
+          : `Removed marked attendance for ${recordsToRemove.length} student(s) (${sampleList}${suffix}) from "${nssEvent.eventName}".`,
+        affectedRecords: recordsToRemove.length,
+      });
+
+      return jsonResponse(200, {
+        eventId,
+        semesterId: eventSemesterId,
+        removedCount: recordsToRemove.length,
+        remainingAttendanceCount,
+        removedRegistrationNumbers: affectedRegNos,
+        message: removeAll
+          ? `Cleared all ${recordsToRemove.length} marked attendance record(s) from "${nssEvent.eventName}".`
+          : recordsToRemove.length === 1
+            ? `Removed marked attendance for ${affectedRegNos[0]} from "${nssEvent.eventName}".`
+            : `Removed marked attendance for ${recordsToRemove.length} students from "${nssEvent.eventName}".`,
       });
     }
 
