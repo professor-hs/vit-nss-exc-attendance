@@ -107,7 +107,7 @@ export function handleError(err: unknown): HandlerResponse {
   ) {
     return jsonResponse(429, {
       error:
-        'Firebase Firestore daily free-tier quota has been reached. Quota resets automatically at 1:30 PM IST (midnight Pacific Time). Please try again after the reset.',
+        'Firebase free-tier daily read/write limit has been reached for today. It resets automatically at 1:30 PM IST (midnight Pacific Time).',
       code: 'FIRESTORE_QUOTA_EXCEEDED',
     });
   }

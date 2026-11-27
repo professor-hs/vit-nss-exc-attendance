@@ -38,7 +38,7 @@ export class ApiError extends Error {
   }
 }
 
-const GET_CACHE_TTL_MS = 90_000;
+const GET_CACHE_TTL_MS = 5 * 60 * 1000; // 5 min cache (cleared immediately on any write/mutation)
 const responseCache = new Map<string, { data: unknown; ts: number }>();
 const inFlightGets = new Map<string, Promise<unknown>>();
 

@@ -751,7 +751,8 @@ export async function computeAdminDashboardData(params: {
   const { semesterId, policy, dateFrom, dateTo } = params;
   const isFilteredByDate = Boolean(dateFrom || dateTo);
 
-  // Use cached stats doc (10-minute TTL; invalidated immediately on any mutation)
+  // Use invalidation-backed cached stats doc (24h TTL; invalidated immediately on every write)
+  // Keeps Spark free-tier reads minimal (~1 read per dashboard load when unchanged).
   const DASHBOARD_CACHE_VERSION = 5;
   if (!isFilteredByDate && !params.forceRefresh) {
     const cacheSnap = await db.collection('dashboardStats').doc(semesterId).get();
@@ -761,7 +762,7 @@ export async function computeAdminDashboardData(params: {
       if (
         cached.cacheVersion === DASHBOARD_CACHE_VERSION &&
         Number.isFinite(ageMs) &&
-        ageMs < 600_000
+        ageMs < 24 * 60 * 60 * 1000
       ) {
         return cached;
       }
