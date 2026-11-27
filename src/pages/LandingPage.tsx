@@ -388,7 +388,7 @@ export function LandingPage() {
                 {
                   step: '03',
                   title: 'Official Event Attendance Upload',
-                  desc: 'NSS coordinators and attendance managers record participation manually or via validated bulk CSV uploads with deterministic duplicate prevention.',
+                  desc: 'NSS coordinators and attendance managers record participation manually or via validated bulk Excel (.xlsx) uploads with deterministic duplicate prevention.',
                 },
                 {
                   step: '04',
@@ -471,8 +471,9 @@ export function LandingPage() {
                   Built for 2,000+ students and scalable to 10,000+.
                 </h2>
                 <p className="mt-4 text-sm leading-relaxed text-muted">
-                  A dedicated administration portal with granular role separation, batched CSV
-                  attendance uploads, roster management, semester controls, and audit logging.
+                  A dedicated administration portal with granular role separation, batched Excel
+                  (.xlsx) attendance uploads, faculty roster management, semester controls, and
+                  audit logging.
                 </p>
                 <div className="mt-6">
                   <Link to="/admin/login" className="btn-secondary text-xs">
@@ -490,12 +491,12 @@ export function LandingPage() {
                   {
                     label: 'High-Volume Bulk Attendance Processing',
                     detail:
-                      'Upload 2,000+ registration numbers via CSV with dry-run preview, atomic batched writes below Firestore limits, progress tracking, and idempotent retries.',
+                      'Upload 2,000+ register numbers via Excel (.xlsx) with dry-run preview, atomic batched writes below Firestore limits, progress tracking, and idempotent retries.',
                   },
                   {
-                    label: 'Official Reports & Audit Trail',
+                    label: 'Official Excel Reports & Audit Trail',
                     detail:
-                      'Export event-wise, student-wise, and credit-hour CSV sheets from backend queries with every administrative action logged.',
+                      'Export event-wise, student-wise, and credit-hour Excel (.xlsx) workbooks from backend queries with every administrative action logged.',
                   },
                 ].map((item, idx) => (
                   <div

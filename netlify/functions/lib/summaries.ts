@@ -202,6 +202,7 @@ export async function ensureSummaryDocsForRosterBatch(params: {
   entries: Array<{
     registrationNumber: string;
     studentName?: string;
+    programme?: string;
     email: string;
     facultyId?: string;
     facultyName?: string;
@@ -232,8 +233,9 @@ export async function ensureSummaryDocsForRosterBatch(params: {
       const summaryId = buildStudentSummaryDocId(params.semesterId, item.registrationNumber);
       if (snap.exists) {
         batch.update(refs[idx], {
-          email: item.email,
+          ...(item.email ? { email: item.email } : {}),
           ...(item.studentName ? { studentName: item.studentName } : {}),
+          ...(item.programme ? { programme: item.programme } : {}),
           ...(item.facultyId !== undefined ? { facultyId: item.facultyId } : {}),
           ...(item.facultyName !== undefined ? { facultyName: item.facultyName } : {}),
           ...(item.department ? { department: item.department } : {}),
@@ -248,6 +250,7 @@ export async function ensureSummaryDocsForRosterBatch(params: {
           summaryId,
           registrationNumber: item.registrationNumber,
           studentName: item.studentName || '',
+          programme: item.programme || '',
           email: item.email,
           facultyId: item.facultyId || '',
           facultyName: item.facultyName || '',

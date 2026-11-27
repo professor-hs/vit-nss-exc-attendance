@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import Papa from 'papaparse';
 import type {
   AuditLogEntry,
   FacultyRecord,
@@ -29,14 +28,16 @@ import { LoadingScreen } from '@/components/common/LoadingScreen';
 import { Modal } from '@/components/common/Modal';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { api } from '@/lib/api';
-import { downloadTextFile, formatDateTime } from '@/lib/format';
+import { downloadExcelTemplate, parseExcelFile } from '@/lib/excel';
+import { formatDateTime } from '@/lib/format';
 
 interface ParsedRosterRow {
   registrationNumber: string;
   studentName?: string;
-  email: string;
+  programme?: string;
+  email?: string;
   facultyName?: string;
-  department?: string;
+  department?: string; // School
   academicYear?: string;
 }
 
@@ -68,12 +69,12 @@ export function ImportRosterPage() {
   const [importing, setImporting] = useState(false);
 
   // Single student add form
+  const [manualProgramme, setManualProgramme] = useState('');
   const [manualRegNo, setManualRegNo] = useState('');
   const [manualName, setManualName] = useState('');
+  const [manualDept, setManualDept] = useState(''); // School
   const [manualEmail, setManualEmail] = useState('');
   const [manualFacultyId, setManualFacultyId] = useState('faculty_1');
-  const [manualDept, setManualDept] = useState('');
-  const [manualYear, setManualYear] = useState('2026–27');
   const [savingSingle, setSavingSingle] = useState(false);
 
   // Edit / Create Faculty modal state
@@ -200,7 +201,7 @@ export function ImportRosterPage() {
     setPreview(null);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     setPreview(null);
     setImportResult(null);
@@ -212,69 +213,75 @@ export function ImportRosterPage() {
       return;
     }
 
-    if (!file.name.toLowerCase().endsWith('.csv')) {
-      setError('Please upload a .csv file with columns: registration_number,email');
+    const lowerName = file.name.toLowerCase();
+    if (!lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls')) {
+      setError('Please upload an Excel workbook (.xlsx or .xls) with columns: Programme, Register No, Name, School.');
       return;
     }
 
     setCsvFileName(file.name);
 
-    Papa.parse<Record<string, string>>(file, {
-      header: true,
-      skipEmptyLines: true,
-      transformHeader: (h) => h.trim().toLowerCase().replace(/^\uFEFF/, ''),
-      complete: (results) => {
-        const fields = results.meta.fields ?? [];
-        const regCol = fields.find(
-          (f) => f === 'registration_number' || f === 'reg_no' || f === 'regno'
-        );
-        const emailCol = fields.find(
-          (f) => f === 'email' || f === 'institutional_email' || f === 'vit_email'
-        );
-        const nameCol = fields.find(
-          (f) => f === 'student_name' || f === 'name' || f === 'full_name'
-        );
-        const facCol = fields.find(
-          (f) => f === 'faculty_name' || f === 'faculty' || f === 'nss_faculty' || f === 'faculty_id'
-        );
-        const deptCol = fields.find((f) => f === 'department' || f === 'school');
-        const yearCol = fields.find((f) => f === 'academic_year' || f === 'year');
+    try {
+      const { headers, rows } = await parseExcelFile(file);
+      const regCol = headers.find(
+        (h) =>
+          h === 'register no' ||
+          h === 'register number' ||
+          h === 'registration number' ||
+          h === 'registration no' ||
+          h === 'reg no' ||
+          h === 'regno' ||
+          h.includes('register')
+      );
+      const progCol = headers.find((h) => h === 'programme' || h === 'program' || h === 'course');
+      const nameCol = headers.find(
+        (h) => h === 'name' || h === 'student name' || h === 'full name'
+      );
+      const schoolCol = headers.find(
+        (h) => h === 'school' || h === 'department' || h === 'dept'
+      );
+      const emailCol = headers.find(
+        (h) => h === 'email' || h === 'institutional email' || h === 'vit email'
+      );
+      const facCol = headers.find(
+        (h) => h === 'faculty name' || h === 'faculty' || h === 'nss faculty' || h === 'faculty id'
+      );
 
-        if (!regCol || !emailCol) {
-          setError('CSV must contain both "registration_number" and "email" header columns.');
-          setParsedEntries([]);
-          return;
-        }
-
-        const entries: ParsedRosterRow[] = results.data
-          .map((row) => ({
-            registrationNumber: String(row[regCol] ?? '').trim(),
-            studentName: nameCol ? String(row[nameCol] ?? '').trim() : '',
-            email: String(row[emailCol] ?? '').trim(),
-            facultyName: facCol ? String(row[facCol] ?? '').trim() : '',
-            department: deptCol ? String(row[deptCol] ?? '').trim() : '',
-            academicYear: yearCol ? String(row[yearCol] ?? '').trim() : '',
-          }))
-          .filter((r) => r.registrationNumber || r.email);
-
-        if (entries.length === 0) {
-          setError('No student rows were found in the uploaded CSV.');
-          setParsedEntries([]);
-          return;
-        }
-
-        setParsedEntries(entries);
-      },
-      error: (err) => {
-        setError(`CSV parse error: ${err.message}`);
+      if (!regCol) {
+        setError(
+          'Excel file must include a "Register No" column (expected columns: Programme, Register No, Name, School).'
+        );
         setParsedEntries([]);
-      },
-    });
+        return;
+      }
+
+      const entries: ParsedRosterRow[] = rows
+        .map((row) => ({
+          programme: progCol ? String(row[progCol] ?? '').trim() : '',
+          registrationNumber: String(row[regCol] ?? '').trim(),
+          studentName: nameCol ? String(row[nameCol] ?? '').trim() : '',
+          department: schoolCol ? String(row[schoolCol] ?? '').trim() : '',
+          email: emailCol ? String(row[emailCol] ?? '').trim() : '',
+          facultyName: facCol ? String(row[facCol] ?? '').trim() : '',
+        }))
+        .filter((r) => r.registrationNumber);
+
+      if (entries.length === 0) {
+        setError('No student rows were found in the uploaded Excel file.');
+        setParsedEntries([]);
+        return;
+      }
+
+      setParsedEntries(entries);
+    } catch (err) {
+      setError(`Failed to read Excel file: ${err instanceof Error ? err.message : 'Invalid workbook'}`);
+      setParsedEntries([]);
+    }
   };
 
   const handlePreviewImport = async () => {
     if (parsedEntries.length === 0) {
-      setError('Please upload a student roster CSV first.');
+      setError('Please upload a student roster Excel (.xlsx) file first.');
       return;
     }
     setPreviewing(true);
@@ -323,11 +330,11 @@ export function ImportRosterPage() {
     const email = normalizeEmail(manualEmail);
 
     if (!isValidVitRegistrationNumber(regNo)) {
-      setError('Invalid VIT Registration Number format (e.g., 23MID0283).');
+      setError('Invalid VIT Register No format (e.g., 23MID0283).');
       return;
     }
-    if (!isValidVitStudentEmail(email)) {
-      setError('Email must end with @vitstudent.ac.in.');
+    if (email && !isValidVitStudentEmail(email)) {
+      setError('If entered, email must end with @vitstudent.ac.in.');
       return;
     }
 
@@ -341,11 +348,11 @@ export function ImportRosterPage() {
         facultyId: manualFacultyId || undefined,
         entries: [
           {
+            programme: manualProgramme.trim(),
             registrationNumber: regNo,
             studentName: manualName.trim(),
-            email,
             department: manualDept.trim(),
-            academicYear: manualYear.trim(),
+            email: email || undefined,
           },
         ],
         allowOverwriteLinked: false,
@@ -355,14 +362,15 @@ export function ImportRosterPage() {
         setError(res.rejected[0]?.message || 'Could not add student to roster.');
       } else {
         setImportResult(res);
+        setManualProgramme('');
         setManualRegNo('');
         setManualName('');
-        setManualEmail('');
         setManualDept('');
+        setManualEmail('');
         await loadRoster();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save student mapping.');
+      setError(err instanceof Error ? err.message : 'Failed to save student record.');
     } finally {
       setSavingSingle(false);
     }
@@ -424,10 +432,15 @@ export function ImportRosterPage() {
   };
 
   const handleDownloadTemplate = () => {
-    const selectedFacName =
-      faculties.find((f) => f.facultyId === uploadFacultyId)?.facultyName || 'Faculty 1';
-    const template = `\uFEFFregistration_number,student_name,email,department,academic_year,faculty_name\r\n23MID0001,Sample Student,23mid0001@vitstudent.ac.in,SCOPE,2026–27,${selectedFacName}\r\n23MID0002,Second Student,23mid0002@vitstudent.ac.in,SENSE,2026–27,${selectedFacName}\r\n`;
-    downloadTextFile(template, 'nss-faculty-student-roster-template.csv');
+    downloadExcelTemplate({
+      sheetName: 'Students',
+      headers: ['Programme', 'Register No', 'Name', 'School'],
+      rows: [
+        ['B.Tech - Computer Science and Engineering', '23BCE0001', 'Sample Student One', 'SCOPE'],
+        ['M.Tech Integrated - Data Science', '23MID0283', 'Sample Student Two', 'SCOPE'],
+      ],
+      filename: 'nss-faculty-student-list-template.xlsx',
+    });
   };
 
   const selectedUploadFaculty = faculties.find((f) => f.facultyId === uploadFacultyId);
@@ -465,7 +478,7 @@ export function ImportRosterPage() {
               className="btn-secondary text-xs"
             >
               <IconDownload className="h-3.5 w-3.5" />
-              Download CSV Template
+              Download Excel Template (.xlsx)
             </button>
           </div>
         </div>
@@ -572,18 +585,18 @@ export function ImportRosterPage() {
           </div>
         </section>
 
-        {/* Section 2: Bulk CSV Upload (per-faculty dataset) + Add Individual Student */}
+        {/* Section 2: Bulk Excel Upload (per-faculty dataset) + Add Individual Student */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Bulk CSV Import */}
+          {/* Bulk Excel Import */}
           <div className="card-padded space-y-4 lg:col-span-7">
             <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
               <div>
                 <h2 className="text-base font-semibold text-ink">
-                  Upload Faculty Student List (CSV)
+                  Upload Faculty Student List (Excel .xlsx)
                 </h2>
                 <p className="mt-0.5 text-xs text-subtle">
-                  Upload one CSV per faculty (8 datasets) or a combined CSV with a{' '}
-                  <code className="font-mono text-ink">faculty_name</code> column.
+                  Upload each faculty&apos;s Excel workbook (8 datasets) containing{' '}
+                  <code className="font-mono text-ink">Programme, Register No, Name, School</code>.
                 </p>
               </div>
             </div>
@@ -607,32 +620,31 @@ export function ImportRosterPage() {
                     {(fac.studentCount ?? 0).toLocaleString()} students)
                   </option>
                 ))}
-                <option value="">Use faculty_name column from CSV (no default override)</option>
               </select>
             </div>
 
             <label
-              htmlFor="rosterCsvInput"
+              htmlFor="rosterExcelInput"
               className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line bg-canvas px-6 py-7 text-center transition-colors hover:border-forest hover:bg-sage-soft"
             >
               <IconUpload className="h-6 w-6 text-forest" />
               <p className="mt-2.5 text-sm font-medium text-ink">
                 {csvFileName ||
                   (selectedUploadFaculty
-                    ? `Select student list CSV for ${selectedUploadFaculty.facultyName}`
-                    : 'Select student roster CSV (up to 15,000 rows)')}
+                    ? `Select Excel (.xlsx) student list for ${selectedUploadFaculty.facultyName}`
+                    : 'Select student roster Excel workbook (.xlsx / .xls)')}
               </p>
               <p className="mt-1 text-xs text-subtle">
-                Columns:{' '}
+                Excel columns:{' '}
                 <code className="font-mono text-ink">
-                  registration_number, student_name, email, department, academic_year
+                  Programme, Register No, Name, School
                 </code>
               </p>
               <input
-                id="rosterCsvInput"
+                id="rosterExcelInput"
                 type="file"
-                accept=".csv,text/csv"
-                onChange={handleFileChange}
+                accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                onChange={(e) => void handleFileChange(e)}
                 className="sr-only"
               />
             </label>
@@ -669,7 +681,7 @@ export function ImportRosterPage() {
               {previewing ? (
                 <>
                   <IconSpinner className="h-4 w-4" />
-                  Validating Roster CSV…
+                  Validating Excel Workbook…
                 </>
               ) : (
                 <span>Validate &amp; Preview Import</span>
@@ -688,12 +700,12 @@ export function ImportRosterPage() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="singleReg" className="label-text text-xs">
-                    Registration Number *
+                    Register No *
                   </label>
                   <input
                     id="singleReg"
                     type="text"
-                    placeholder="23MID0001"
+                    placeholder="23MID0283"
                     value={manualRegNo}
                     onChange={(e) => setManualRegNo(e.target.value.toUpperCase())}
                     className="input-field py-2 font-mono text-xs uppercase"
@@ -702,32 +714,47 @@ export function ImportRosterPage() {
                 </div>
                 <div>
                   <label htmlFor="singleName" className="label-text text-xs">
-                    Student Name
+                    Name *
                   </label>
                   <input
                     id="singleName"
                     type="text"
-                    placeholder="Full Name"
+                    placeholder="Student Full Name"
                     value={manualName}
                     onChange={(e) => setManualName(e.target.value)}
                     className="input-field py-2 text-xs"
+                    required
                   />
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="singleEmail" className="label-text text-xs">
-                  Institutional VIT Email *
-                </label>
-                <input
-                  id="singleEmail"
-                  type="email"
-                  placeholder="student.name2023@vitstudent.ac.in"
-                  value={manualEmail}
-                  onChange={(e) => setManualEmail(e.target.value)}
-                  className="input-field py-2 text-xs"
-                  required
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="singleProg" className="label-text text-xs">
+                    Programme
+                  </label>
+                  <input
+                    id="singleProg"
+                    type="text"
+                    placeholder="e.g., B.Tech - CSE"
+                    value={manualProgramme}
+                    onChange={(e) => setManualProgramme(e.target.value)}
+                    className="input-field py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="singleDept" className="label-text text-xs">
+                    School
+                  </label>
+                  <input
+                    id="singleDept"
+                    type="text"
+                    placeholder="e.g., SCOPE"
+                    value={manualDept}
+                    onChange={(e) => setManualDept(e.target.value)}
+                    className="input-field py-2 text-xs"
+                  />
+                </div>
               </div>
 
               <div>
@@ -749,33 +776,18 @@ export function ImportRosterPage() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="singleDept" className="label-text text-xs">
-                    Department
-                  </label>
-                  <input
-                    id="singleDept"
-                    type="text"
-                    placeholder="e.g., SCOPE"
-                    value={manualDept}
-                    onChange={(e) => setManualDept(e.target.value)}
-                    className="input-field py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="singleYear" className="label-text text-xs">
-                    Academic Year
-                  </label>
-                  <input
-                    id="singleYear"
-                    type="text"
-                    placeholder="2026–27"
-                    value={manualYear}
-                    onChange={(e) => setManualYear(e.target.value)}
-                    className="input-field py-2 text-xs"
-                  />
-                </div>
+              <div>
+                <label htmlFor="singleEmail" className="label-text text-xs">
+                  VIT Email (Optional — auto-linked on first sign-in)
+                </label>
+                <input
+                  id="singleEmail"
+                  type="email"
+                  placeholder="student.name2023@vitstudent.ac.in"
+                  value={manualEmail}
+                  onChange={(e) => setManualEmail(e.target.value)}
+                  className="input-field py-2 text-xs"
+                />
               </div>
 
               <button type="submit" disabled={savingSingle} className="btn-primary w-full text-xs">
@@ -941,8 +953,8 @@ export function ImportRosterPage() {
                   title="No students in this view"
                   description={
                     directoryFacultyId !== 'all'
-                      ? 'Upload a CSV student list for this faculty or add students individually above.'
-                      : 'Upload a CSV or add students individually to populate the authorized roster.'
+                      ? 'Upload an Excel (.xlsx) student list for this faculty or add students individually above.'
+                      : 'Upload an Excel (.xlsx) file or add students individually to populate the authorized roster.'
                   }
                 />
               </div>
@@ -964,8 +976,8 @@ export function ImportRosterPage() {
                             className="h-3.5 w-3.5 rounded border-line text-forest focus:ring-forest"
                           />
                         </th>
-                        <th className="px-3 py-2.5">Reg No</th>
-                        <th className="px-3 py-2.5">Name &amp; Email</th>
+                        <th className="px-3 py-2.5">Register No</th>
+                        <th className="px-3 py-2.5">Name, Programme &amp; School</th>
                         <th className="px-3 py-2.5">NSS Faculty</th>
                         <th className="px-3 py-2.5">Status</th>
                         <th className="px-3 py-2.5 text-right">Action</th>
@@ -988,7 +1000,11 @@ export function ImportRosterPage() {
                           </td>
                           <td className="px-3 py-2.5">
                             <p className="font-medium text-ink">{entry.studentName || '—'}</p>
-                            <p className="text-[11px] text-muted">{entry.email}</p>
+                            <p className="text-[11px] text-muted">
+                              {[entry.programme, entry.department].filter(Boolean).join(' · ') ||
+                                entry.email ||
+                                '—'}
+                            </p>
                           </td>
                           <td className="px-3 py-2.5">
                             <select

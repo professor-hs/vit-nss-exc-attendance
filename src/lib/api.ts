@@ -311,7 +311,8 @@ export const api = {
     entries: Array<{
       registrationNumber: string;
       studentName?: string;
-      email: string;
+      programme?: string;
+      email?: string;
       facultyId?: string;
       facultyName?: string;
       department?: string;
@@ -329,7 +330,8 @@ export const api = {
     entries: Array<{
       registrationNumber: string;
       studentName?: string;
-      email: string;
+      programme?: string;
+      email?: string;
       facultyId?: string;
       facultyName?: string;
       department?: string;
@@ -412,8 +414,8 @@ export const api = {
       }
     ),
 
-  // CSV Export
-  downloadCsvExport: async (params: {
+  // Excel (.xlsx) Export
+  downloadExcelExport: async (params: {
     type: 'complete' | 'event-wise' | 'student-wise' | 'credit-summary';
     semesterId?: string;
     facultyId?: string;
@@ -433,7 +435,7 @@ export const api = {
     });
 
     if (!response.ok) {
-      let errMsg = `Export failed with status ${response.status}.`;
+      let errMsg = `Excel export failed with status ${response.status}.`;
       try {
         const data = (await response.json()) as { error?: string };
         if (data.error) errMsg = data.error;
@@ -446,7 +448,7 @@ export const api = {
     const disposition = response.headers.get('Content-Disposition') ?? '';
     const filenameMatch = disposition.match(/filename="([^"]+)"/);
     const filename =
-      filenameMatch?.[1] ?? `nss-exc-${params.type}-${new Date().toISOString().slice(0, 10)}.csv`;
+      filenameMatch?.[1] ?? `nss-exc-${params.type}-${new Date().toISOString().slice(0, 10)}.xlsx`;
 
     const blob = await response.blob();
     return { blob, filename };

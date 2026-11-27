@@ -1,6 +1,7 @@
 import type { StudentRosterEntry } from '../../../shared/types';
 import {
   isValidVitRegistrationNumber,
+  isValidVitStudentEmail,
   normalizeEmail,
   normalizeRegistrationNumber,
 } from '../../../shared/validation';
@@ -75,8 +76,17 @@ export class FirestoreRosterVerifier implements StudentIdentityVerifier {
       };
     }
 
+    if (!isValidVitStudentEmail(authEmail)) {
+      return {
+        verified: false,
+        registrationNumber: regNo,
+        reason: 'EMAIL_MISMATCH',
+        message: 'Only official @vitstudent.ac.in Google accounts may verify a student record.',
+      };
+    }
+
     const rosterEmail = normalizeEmail(rosterEntry.email || '');
-    if (rosterEmail !== authEmail) {
+    if (rosterEmail && rosterEmail !== authEmail) {
       return {
         verified: false,
         registrationNumber: regNo,
@@ -94,6 +104,24 @@ export class FirestoreRosterVerifier implements StudentIdentityVerifier {
         message:
           'This registration number is already linked to another Google account. Please contact your NSS administrator.',
       };
+    }
+
+    // Prevent one Google account/email from claiming a second registration number
+    if (!rosterEmail) {
+      const existingEmailMatch = await db
+        .collection('studentRoster')
+        .where('email', '==', authEmail)
+        .limit(1)
+        .get();
+      if (!existingEmailMatch.empty && existingEmailMatch.docs[0].id !== regNo) {
+        return {
+          verified: false,
+          registrationNumber: regNo,
+          reason: 'ALREADY_LINKED_TO_ANOTHER_ACCOUNT',
+          message:
+            'Your VIT Google account is already linked to another registration number. Contact an NSS administrator if this is an error.',
+        };
+      }
     }
 
     return {

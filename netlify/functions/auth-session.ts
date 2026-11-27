@@ -25,6 +25,8 @@ export const handler: Handler = async (event) => {
         const roster = rosterSnap.data() as StudentRosterEntry;
         userProfile = {
           ...userProfile,
+          displayName: roster.studentName || userProfile.displayName,
+          programme: roster.programme || userProfile.programme || '',
           facultyId: roster.facultyId || userProfile.facultyId || null,
           facultyName: roster.facultyName || userProfile.facultyName || '',
           department: roster.department || userProfile.department,

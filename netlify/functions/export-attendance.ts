@@ -1,22 +1,42 @@
 import type { Handler } from '@netlify/functions';
+import * as XLSX from 'xlsx';
 import type {
   AttendanceRecord,
   NssEvent,
   StudentRosterEntry,
   StudentSummaryDoc,
 } from '../../shared/types';
-import { buildCsvContent } from '../../shared/validation';
 import { recordAuditLog } from './lib/audit';
 import { authenticateRequest } from './lib/authMiddleware';
 import { getAdminDb } from './lib/firebaseAdmin';
-import { csvResponse, handleError, HttpError, requireMethod } from './lib/http';
+import { excelResponse, handleError, HttpError, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
 import { getSemesterById } from './lib/semesters';
 
 type ExportType = 'complete' | 'event-wise' | 'student-wise' | 'credit-summary';
 
+function buildExcelBuffer(
+  sheetName: string,
+  headers: string[],
+  rows: Array<Array<string | number>>
+): Buffer {
+  const aoa = [headers, ...rows];
+  const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+  worksheet['!cols'] = headers.map((header, colIdx) => {
+    const maxLen = Math.max(
+      header.length,
+      ...rows.slice(0, 500).map((r) => String(r[colIdx] ?? '').length)
+    );
+    return { wch: Math.min(48, Math.max(12, maxLen + 3)) };
+  });
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, sheetName.slice(0, 31));
+  return XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' }) as Buffer;
+}
+
 /**
- * Scalable CSV Export Endpoint:
+ * Scalable Excel (.xlsx) Export Endpoint:
  * - `event-wise`: reads ONLY the `events` collection using maintained `attendanceCount` & `totalHoursDistributed`.
  * - `student-wise` & `credit-summary`: reads indexed `studentSummaries` & `studentRoster` (no full `attendance` scan!).
  * - `complete`: uses indexed `semesterId` / `eventId` queries on `attendance`.
@@ -31,10 +51,8 @@ export const handler: Handler = async (event) => {
 
     const type = (event.queryStringParameters?.type?.trim() || 'complete') as ExportType;
     const policy = await getAttendancePolicy();
-    const semesterIdParam = (
-      event.queryStringParameters?.semesterId?.trim().toLowerCase() ||
-      policy.activeSemesterId
-    );
+    const semesterIdParam =
+      event.queryStringParameters?.semesterId?.trim().toLowerCase() || policy.activeSemesterId;
     const eventIdParam = event.queryStringParameters?.eventId?.trim() || '';
     const facultyIdParam = (event.queryStringParameters?.facultyId ?? '').trim().toLowerCase();
     const dateFrom = event.queryStringParameters?.dateFrom?.trim() || '';
@@ -59,11 +77,11 @@ export const handler: Handler = async (event) => {
       performedByEmail: authCtx.email,
       eventId: eventIdParam && eventIdParam !== 'ALL' ? eventIdParam : null,
       semesterId: semesterIdParam === 'all' ? null : semesterIdParam,
-      description: `Exported "${type}" CSV report (semester: ${semesterIdParam}).`,
+      description: `Exported "${type}" Excel (.xlsx) report (semester: ${semesterIdParam}).`,
       affectedRecords: 0,
     });
 
-    // 1. Event-wise export: reads ONLY `events` (O(events), typically < 100 docs/year)
+    // 1. Event-wise export: reads ONLY `events`
     if (type === 'event-wise') {
       let eventsQuery: FirebaseFirestore.Query = db.collection('events');
       if (semesterIdParam !== 'all') {
@@ -86,7 +104,8 @@ export const handler: Handler = async (event) => {
 
       events.sort((a, b) => b.eventDate.localeCompare(a.eventDate));
 
-      const csv = buildCsvContent(
+      const buf = buildExcelBuffer(
+        'Event Attendance',
         [
           'S.No',
           'Event ID',
@@ -114,20 +133,17 @@ export const handler: Handler = async (event) => {
           Math.round((e.totalHoursDistributed ?? e.attendanceCount * e.creditHours) * 100) / 100,
         ])
       );
-      return csvResponse(`nss-exc-event-wise-attendance-${dateTag}.csv`, csv);
+      return excelResponse(`nss-exc-event-wise-attendance-${dateTag}.xlsx`, buf);
     }
 
-    // 2. Student-wise & Credit-hour summary exports: read ONLY `studentRoster` + materialized `studentSummaries`
+    // 2. Student-wise & Credit-hour summary exports
     if (type === 'student-wise' || type === 'credit-summary') {
       const targetSemesterId =
         semesterIdParam === 'all' ? policy.activeSemesterId : semesterIdParam;
       const [semesterDoc, rosterSnap, summariesSnap] = await Promise.all([
         getSemesterById(targetSemesterId),
         db.collection('studentRoster').orderBy('registrationNumber', 'asc').get(),
-        db
-          .collection('studentSummaries')
-          .where('semesterId', '==', targetSemesterId)
-          .get(),
+        db.collection('studentSummaries').where('semesterId', '==', targetSemesterId).get(),
       ]);
 
       const eligibleEvents = semesterDoc?.eligibleEventCount ?? 0;
@@ -146,13 +162,15 @@ export const handler: Handler = async (event) => {
       }
 
       if (type === 'student-wise') {
-        const csv = buildCsvContent(
+        const buf = buildExcelBuffer(
+          'Student Attendance',
           [
             'S.No',
-            'Registration Number',
-            'Student Name',
+            'Programme',
+            'Register No',
+            'Name',
+            'School',
             'NSS Faculty',
-            'VIT Student Email',
             'Semester',
             'Account Verified',
             'Events Attended',
@@ -164,10 +182,11 @@ export const handler: Handler = async (event) => {
             const sum = summaryByRegNo.get(stu.registrationNumber);
             return [
               idx + 1,
+              stu.programme || '',
               stu.registrationNumber,
               stu.studentName || '',
+              stu.department || '',
               stu.facultyName || '',
-              stu.email,
               semesterDoc?.semesterName ?? targetSemesterId,
               stu.linkedUid ? 'Yes' : 'No',
               sum?.eventsAttended ?? 0,
@@ -177,16 +196,18 @@ export const handler: Handler = async (event) => {
             ];
           })
         );
-        return csvResponse(`nss-exc-student-wise-attendance-${dateTag}.csv`, csv);
+        return excelResponse(`nss-exc-student-wise-attendance-${dateTag}.xlsx`, buf);
       }
 
-      const csv = buildCsvContent(
+      const buf = buildExcelBuffer(
+        'Credit Hour Summary',
         [
           'S.No',
-          'Registration Number',
-          'Student Name',
+          'Programme',
+          'Register No',
+          'Name',
+          'School',
           'NSS Faculty',
-          'VIT Student Email',
           'Semester',
           'Total EXC Credit Hours Earned',
           'Events Attended',
@@ -197,10 +218,11 @@ export const handler: Handler = async (event) => {
           const sum = summaryByRegNo.get(stu.registrationNumber);
           return [
             idx + 1,
+            stu.programme || '',
             stu.registrationNumber,
             stu.studentName || '',
+            stu.department || '',
             stu.facultyName || '',
-            stu.email,
             semesterDoc?.semesterName ?? targetSemesterId,
             sum?.totalCreditHours ?? 0,
             sum?.eventsAttended ?? 0,
@@ -209,10 +231,10 @@ export const handler: Handler = async (event) => {
           ];
         })
       );
-      return csvResponse(`nss-exc-credit-hour-summary-${dateTag}.csv`, csv);
+      return excelResponse(`nss-exc-credit-hour-summary-${dateTag}.xlsx`, buf);
     }
 
-    // 3. Complete Attendance Sheet export: indexed query scoped by eventId or semesterId
+    // 3. Complete Attendance Sheet export
     let attQuery: FirebaseFirestore.Query = db.collection('attendance');
     if (eventIdParam && eventIdParam !== 'ALL') {
       attQuery = attQuery.where('eventId', '==', eventIdParam);
@@ -222,17 +244,27 @@ export const handler: Handler = async (event) => {
 
     const [attSnap, rosterSnap] = await Promise.all([
       attQuery.get(),
-      db.collection('studentRoster').select('email', 'studentName', 'facultyId', 'facultyName').get(),
+      db
+        .collection('studentRoster')
+        .select('studentName', 'programme', 'department', 'facultyId', 'facultyName')
+        .get(),
     ]);
 
     const rosterMetaByRegNo = new Map<
       string,
-      { email: string; studentName: string; facultyId: string; facultyName: string }
+      {
+        studentName: string;
+        programme: string;
+        department: string;
+        facultyId: string;
+        facultyName: string;
+      }
     >();
     rosterSnap.docs.forEach((doc) => {
       rosterMetaByRegNo.set(doc.id, {
-        email: (doc.get('email') as string | undefined) ?? '',
         studentName: (doc.get('studentName') as string | undefined) ?? '',
+        programme: (doc.get('programme') as string | undefined) ?? '',
+        department: (doc.get('department') as string | undefined) ?? '',
         facultyId: (doc.get('facultyId') as string | undefined) ?? '',
         facultyName: (doc.get('facultyName') as string | undefined) ?? '',
       });
@@ -261,13 +293,15 @@ export const handler: Handler = async (event) => {
       return a.registrationNumber.localeCompare(b.registrationNumber);
     });
 
-    const csv = buildCsvContent(
+    const buf = buildExcelBuffer(
+      'Complete Attendance',
       [
         'S.No',
-        'Registration Number',
-        'Student Name',
+        'Programme',
+        'Register No',
+        'Name',
+        'School',
         'NSS Faculty',
-        'Student Email',
         'Event Name',
         'Event Date',
         'Semester',
@@ -279,10 +313,11 @@ export const handler: Handler = async (event) => {
         const meta = rosterMetaByRegNo.get(r.registrationNumber);
         return [
           idx + 1,
+          meta?.programme ?? '',
           r.registrationNumber,
           meta?.studentName ?? '',
+          meta?.department ?? '',
           meta?.facultyName ?? '',
-          meta?.email ?? '',
           r.eventNameSnapshot,
           r.eventDateSnapshot,
           r.semesterSnapshot,
@@ -292,7 +327,7 @@ export const handler: Handler = async (event) => {
         ];
       })
     );
-    return csvResponse(`nss-exc-complete-attendance-${dateTag}.csv`, csv);
+    return excelResponse(`nss-exc-complete-attendance-${dateTag}.xlsx`, buf);
   } catch (err) {
     return handleError(err);
   }

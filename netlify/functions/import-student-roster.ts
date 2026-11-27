@@ -39,10 +39,11 @@ import {
 interface RosterEntryInput {
   registrationNumber?: string;
   studentName?: string;
+  programme?: string;
   email?: string;
   facultyId?: string;
   facultyName?: string;
-  department?: string;
+  department?: string; // School
   academicYear?: string;
 }
 
@@ -491,6 +492,7 @@ export const handler: Handler = async (event) => {
       rowNumber: number;
       registrationNumber: string;
       studentName: string;
+      programme: string;
       email: string;
       facultyId: string;
       facultyName: string;
@@ -502,6 +504,7 @@ export const handler: Handler = async (event) => {
       const rowNumber = idx + 1;
       const regNo = normalizeRegistrationNumber(String(row.registrationNumber ?? ''));
       const studentName = String(row.studentName ?? '').trim();
+      const programme = String(row.programme ?? '').trim();
       const email = normalizeEmail(String(row.email ?? ''));
       const department = String(row.department ?? '').trim();
       const academicYear = String(row.academicYear ?? '').trim();
@@ -528,13 +531,15 @@ export const handler: Handler = async (event) => {
         return;
       }
 
-      if (!isValidVitStudentEmail(email)) {
+      // Email is OPTIONAL (Excel sheets may only have Programme, Register No, Name, School).
+      // If provided, it must be a valid @vitstudent.ac.in address.
+      if (email && !isValidVitStudentEmail(email)) {
         rejected.push({
           rowNumber,
           registrationNumber: regNo,
-          email: email || '(empty)',
+          email,
           reason: 'INVALID_EMAIL_DOMAIN',
-          message: 'Email must be a valid @vitstudent.ac.in address.',
+          message: 'If provided, email must be a valid @vitstudent.ac.in address.',
         });
         return;
       }
@@ -550,7 +555,7 @@ export const handler: Handler = async (event) => {
         return;
       }
 
-      if (seenEmails.has(email)) {
+      if (email && seenEmails.has(email)) {
         rejected.push({
           rowNumber,
           registrationNumber: regNo,
@@ -562,11 +567,12 @@ export const handler: Handler = async (event) => {
       }
 
       seenRegNos.add(regNo);
-      seenEmails.add(email);
+      if (email) seenEmails.add(email);
       candidates.push({
         rowNumber,
         registrationNumber: regNo,
         studentName,
+        programme,
         email,
         facultyId: resolvedFacultyId,
         facultyName: resolvedFacultyName,
@@ -594,6 +600,7 @@ export const handler: Handler = async (event) => {
     const validEntries: Array<{
       registrationNumber: string;
       studentName: string;
+      programme: string;
       email: string;
       facultyId: string;
       facultyName: string;
@@ -607,21 +614,28 @@ export const handler: Handler = async (event) => {
     let protectedLinkedCount = 0;
 
     for (const item of candidates) {
-      const existingOwnerOfEmail = existingRegByEmail.get(item.email);
-      if (existingOwnerOfEmail && existingOwnerOfEmail !== item.registrationNumber) {
-        rejected.push({
-          rowNumber: item.rowNumber,
-          registrationNumber: item.registrationNumber,
-          email: item.email,
-          reason: 'DUPLICATE_EMAIL',
-          message: `Email is already mapped to another registration number (${existingOwnerOfEmail}).`,
-        });
-        continue;
+      if (item.email) {
+        const existingOwnerOfEmail = existingRegByEmail.get(item.email);
+        if (existingOwnerOfEmail && existingOwnerOfEmail !== item.registrationNumber) {
+          rejected.push({
+            rowNumber: item.rowNumber,
+            registrationNumber: item.registrationNumber,
+            email: item.email,
+            reason: 'DUPLICATE_EMAIL',
+            message: `Email is already mapped to another registration number (${existingOwnerOfEmail}).`,
+          });
+          continue;
+        }
       }
 
       const existingEntry = existingByRegNo.get(item.registrationNumber);
       if (existingEntry) {
-        const isEmailChanging = normalizeEmail(existingEntry.email) !== item.email;
+        const effectiveEmail = item.email || normalizeEmail(existingEntry.email || '');
+        const isEmailChanging =
+          Boolean(item.email) &&
+          Boolean(existingEntry.email) &&
+          normalizeEmail(existingEntry.email) !== item.email;
+
         if (existingEntry.linkedUid && isEmailChanging && !allowOverwriteLinked) {
           protectedLinkedCount += 1;
           rejected.push({
@@ -630,7 +644,7 @@ export const handler: Handler = async (event) => {
             email: item.email,
             reason: 'ALREADY_LINKED_PROTECTED',
             message:
-              'Already linked to a verified student Google account. Enable explicit overwrite approval to modify.',
+              'Already linked to a verified student Google account. Enable explicit overwrite approval to modify email.',
           });
           continue;
         }
@@ -638,7 +652,8 @@ export const handler: Handler = async (event) => {
         validEntries.push({
           registrationNumber: item.registrationNumber,
           studentName: item.studentName || existingEntry.studentName || '',
-          email: item.email,
+          programme: item.programme || existingEntry.programme || '',
+          email: effectiveEmail,
           facultyId: item.facultyId || existingEntry.facultyId || '',
           facultyName: item.facultyName || existingEntry.facultyName || '',
           department: item.department || existingEntry.department || '',
@@ -650,6 +665,7 @@ export const handler: Handler = async (event) => {
         validEntries.push({
           registrationNumber: item.registrationNumber,
           studentName: item.studentName,
+          programme: item.programme,
           email: item.email,
           facultyId: item.facultyId,
           facultyName: item.facultyName,
@@ -684,6 +700,7 @@ export const handler: Handler = async (event) => {
     const summarySyncList: Array<{
       registrationNumber: string;
       studentName?: string;
+      programme?: string;
       email: string;
       facultyId?: string;
       facultyName?: string;
@@ -702,6 +719,8 @@ export const handler: Handler = async (event) => {
 
         const emailChangedOnLinked =
           Boolean(existing?.linkedUid) &&
+          Boolean(item.email) &&
+          Boolean(existing?.email) &&
           normalizeEmail(existing?.email ?? '') !== item.email;
 
         const nextLinkedUid = emailChangedOnLinked ? null : (existing?.linkedUid ?? null);
@@ -709,7 +728,8 @@ export const handler: Handler = async (event) => {
         const docData: StudentRosterEntry = {
           registrationNumber: item.registrationNumber,
           studentName: item.studentName || existing?.studentName || '',
-          email: item.email,
+          programme: item.programme || existing?.programme || '',
+          email: item.email || existing?.email || '',
           facultyId: item.facultyId || existing?.facultyId || '',
           facultyName: item.facultyName || existing?.facultyName || '',
           department: item.department || existing?.department || '',
@@ -735,13 +755,15 @@ export const handler: Handler = async (event) => {
             },
             { merge: true }
           );
-        } else if (nextLinkedUid && docData.facultyName) {
+        } else if (nextLinkedUid) {
           batch.set(
             db.collection('users').doc(nextLinkedUid),
             {
-              facultyId: docData.facultyId || null,
-              facultyName: docData.facultyName,
+              ...(docData.facultyId ? { facultyId: docData.facultyId } : {}),
+              ...(docData.facultyName ? { facultyName: docData.facultyName } : {}),
               ...(docData.studentName ? { displayName: docData.studentName } : {}),
+              ...(docData.programme ? { programme: docData.programme } : {}),
+              ...(docData.department ? { department: docData.department } : {}),
               updatedAt: now,
             },
             { merge: true }
@@ -751,7 +773,8 @@ export const handler: Handler = async (event) => {
         summarySyncList.push({
           registrationNumber: item.registrationNumber,
           studentName: docData.studentName,
-          email: item.email,
+          programme: docData.programme,
+          email: docData.email,
           facultyId: docData.facultyId,
           facultyName: docData.facultyName,
           department: docData.department,

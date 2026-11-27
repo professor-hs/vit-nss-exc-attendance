@@ -119,6 +119,7 @@ export const handler: Handler = async (event) => {
         uid: authCtx.uid,
         email: authCtx.email,
         displayName: rosterData.studentName || existingUser.displayName || authCtx.displayName,
+        programme: rosterData.programme || existingUser.programme || '',
         facultyId: rosterData.facultyId || existingUser.facultyId || null,
         facultyName: rosterData.facultyName || existingUser.facultyName || '',
         department: rosterData.department || existingUser.department,
@@ -135,6 +136,7 @@ export const handler: Handler = async (event) => {
         rosterRef,
         {
           linkedUid: authCtx.uid,
+          email: rosterData.email || authCtx.email,
           updatedAt: now,
         },
         { merge: true }

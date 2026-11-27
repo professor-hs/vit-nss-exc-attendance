@@ -220,9 +220,15 @@ export function StudentDashboardPage() {
                     {displayFacultyName || 'Not assigned yet'}
                   </dd>
                 </div>
+                {profile.programme && (
+                  <div>
+                    <dt className="text-xs text-subtle">Programme</dt>
+                    <dd className="mt-0.5 font-medium text-ink">{profile.programme}</dd>
+                  </div>
+                )}
                 {profile.department && (
                   <div>
-                    <dt className="text-xs text-subtle">Department / School</dt>
+                    <dt className="text-xs text-subtle">School</dt>
                     <dd className="mt-0.5 font-medium text-ink">{profile.department}</dd>
                   </div>
                 )}

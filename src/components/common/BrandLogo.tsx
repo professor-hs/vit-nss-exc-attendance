@@ -7,9 +7,9 @@ interface BrandLogoProps {
 }
 
 const sizeMap = {
-  sm: 'h-8 w-8',
-  md: 'h-9 w-9',
-  lg: 'h-12 w-12',
+  sm: 'h-9 w-9',
+  md: 'h-10 w-10',
+  lg: 'h-14 w-14',
 };
 
 export function BrandLogo({
@@ -24,11 +24,11 @@ export function BrandLogo({
   return (
     <div className="flex items-center gap-3">
       <div
-        className={`${sizeMap[size]} shrink-0 overflow-hidden rounded-full border border-line bg-forest flex items-center justify-center`}
+        className={`${sizeMap[size]} shrink-0 overflow-hidden rounded-full border border-line bg-white p-0.5 shadow-subtle flex items-center justify-center`}
       >
         <img
           src={imgSrc}
-          alt="National Service Scheme Emblem"
+          alt="National Service Scheme Official Emblem"
           className="h-full w-full object-contain"
           onError={() => {
             if (imgSrc !== '/nss-emblem.svg') {

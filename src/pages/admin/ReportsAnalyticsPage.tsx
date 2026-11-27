@@ -60,7 +60,7 @@ export function ReportsAnalyticsPage() {
     setExportingType(type);
     setError(null);
     try {
-      const { blob, filename } = await api.downloadCsvExport({
+      const { blob, filename } = await api.downloadExcelExport({
         type,
         semesterId,
         eventId: eventId !== 'ALL' ? eventId : undefined,
@@ -69,7 +69,7 @@ export function ReportsAnalyticsPage() {
       });
       triggerFileDownload(blob, filename);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to export report CSV.');
+      setError(err instanceof Error ? err.message : 'Failed to export Excel report.');
     } finally {
       setExportingType(null);
     }
@@ -91,7 +91,7 @@ export function ReportsAnalyticsPage() {
           </h1>
           <p className="mt-1 text-sm text-subtle">
             Event, student, and semester participation reports generated from authorized backend
-            queries. All CSV exports are recorded in the audit log.
+            queries. All Excel (.xlsx) exports are recorded in the audit log.
           </p>
         </div>
 
@@ -167,30 +167,30 @@ export function ReportsAnalyticsPage() {
           </div>
         </div>
 
-        {/* CSV Export Actions */}
+        {/* Excel Export Actions */}
         <div className="card-padded space-y-3">
-          <h2 className="text-sm font-semibold text-ink">Export Official CSV Reports</h2>
+          <h2 className="text-sm font-semibold text-ink">Export Official Excel (.xlsx) Reports</h2>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
               {
                 type: 'complete' as const,
                 label: 'Complete Attendance Sheet',
-                desc: 'All Present student-event records',
+                desc: 'All Present student-event records (.xlsx)',
               },
               {
                 type: 'event-wise' as const,
                 label: 'Event Reports',
-                desc: 'Attendees & credit hours per event',
+                desc: 'Attendees & credit hours per event (.xlsx)',
               },
               {
                 type: 'student-wise' as const,
                 label: 'Student Reports',
-                desc: 'Attendance % per registered student',
+                desc: 'Attendance % per registered student (.xlsx)',
               },
               {
                 type: 'credit-summary' as const,
                 label: 'Credit-Hour Summary',
-                desc: 'Cumulative EXC hours per student',
+                desc: 'Cumulative EXC hours per student (.xlsx)',
               },
             ].map((item) => (
               <button
@@ -205,7 +205,7 @@ export function ReportsAnalyticsPage() {
                   <IconDownload className="h-3.5 w-3.5 text-forest" />
                 </div>
                 <span className="mt-1 text-[11px] text-subtle">
-                  {exportingType === item.type ? 'Generating CSV…' : item.desc}
+                  {exportingType === item.type ? 'Generating Excel…' : item.desc}
                 </span>
               </button>
             ))}

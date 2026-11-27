@@ -101,6 +101,7 @@ export interface UserProfile {
   displayName?: string;
   photoURL?: string;
   registrationNumber: string | null;
+  programme?: string;
   facultyId?: string | null;
   facultyName?: string;
   department?: string;
@@ -115,10 +116,11 @@ export interface UserProfile {
 export interface StudentRosterEntry {
   registrationNumber: string;
   studentName?: string;
+  programme?: string;
   email: string;
   facultyId?: string;
   facultyName?: string;
-  department?: string;
+  department?: string; // School (e.g. SCOPE, SENSE)
   academicYear?: string;
   isActive: boolean;
   linkedUid?: string | null;
@@ -172,6 +174,7 @@ export interface StudentSummaryDoc {
   summaryId: string; // {semesterId}_{registrationNumber}
   registrationNumber: string;
   studentName?: string;
+  programme?: string;
   email: string;
   facultyId?: string;
   facultyName?: string;
@@ -349,6 +352,7 @@ export interface RosterImportResult extends RosterImportPreview {
 export interface AdminStudentRecord {
   registrationNumber: string;
   studentName?: string;
+  programme?: string;
   email: string;
   facultyId?: string;
   facultyName?: string;

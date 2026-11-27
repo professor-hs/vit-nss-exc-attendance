@@ -89,6 +89,7 @@ export const handler: Handler = async (event) => {
         return {
           registrationNumber: s.registrationNumber,
           studentName: s.studentName || '',
+          programme: s.programme || '',
           email: s.email,
           facultyId: s.facultyId || '',
           facultyName: s.facultyName || '',
@@ -179,6 +180,7 @@ export const handler: Handler = async (event) => {
       return {
         registrationNumber: entry.registrationNumber,
         studentName: entry.studentName || summary?.studentName || '',
+        programme: entry.programme || summary?.programme || '',
         email: entry.email,
         facultyId: entry.facultyId || summary?.facultyId || '',
         facultyName: entry.facultyName || summary?.facultyName || '',

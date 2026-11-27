@@ -49,12 +49,12 @@ export function StudentRecordsPage() {
 
   // Add Student Modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newProgramme, setNewProgramme] = useState('');
   const [newRegNo, setNewRegNo] = useState('');
   const [newName, setNewName] = useState('');
+  const [newDept, setNewDept] = useState(''); // School
   const [newEmail, setNewEmail] = useState('');
   const [newFacultyId, setNewFacultyId] = useState('faculty_1');
-  const [newDept, setNewDept] = useState('');
-  const [newYear, setNewYear] = useState('2026–27');
   const [savingStudent, setSavingStudent] = useState(false);
 
   // Remove Student Modal state
@@ -120,11 +120,11 @@ export function StudentRecordsPage() {
     void loadRecords();
   }, [loadRecords]);
 
-  const handleExportCsv = async () => {
+  const handleExportExcel = async () => {
     setExporting(true);
     setError(null);
     try {
-      const { blob, filename } = await api.downloadCsvExport({
+      const { blob, filename } = await api.downloadExcelExport({
         type: 'student-wise',
         semesterId,
         facultyId: facultyFilter !== 'all' ? facultyFilter : undefined,
@@ -143,11 +143,11 @@ export function StudentRecordsPage() {
     const email = normalizeEmail(newEmail);
 
     if (!isValidVitRegistrationNumber(regNo)) {
-      setError('Invalid VIT Registration Number format (e.g., 23MID0283).');
+      setError('Invalid VIT Register No format (e.g., 23MID0283).');
       return;
     }
-    if (!isValidVitStudentEmail(email)) {
-      setError('Email must end with @vitstudent.ac.in.');
+    if (email && !isValidVitStudentEmail(email)) {
+      setError('If entered, email must end with @vitstudent.ac.in.');
       return;
     }
 
@@ -158,11 +158,11 @@ export function StudentRecordsPage() {
         facultyId: newFacultyId || undefined,
         entries: [
           {
+            programme: newProgramme.trim(),
             registrationNumber: regNo,
             studentName: newName.trim(),
-            email,
             department: newDept.trim(),
-            academicYear: newYear.trim(),
+            email: email || undefined,
           },
         ],
         allowOverwriteLinked: false,
@@ -173,10 +173,11 @@ export function StudentRecordsPage() {
       } else {
         setStatusMessage(res.message);
         setAddModalOpen(false);
+        setNewProgramme('');
         setNewRegNo('');
         setNewName('');
-        setNewEmail('');
         setNewDept('');
+        setNewEmail('');
         setCursorStack([undefined]);
         await Promise.all([loadRecords(), loadFaculties()]);
       }
@@ -236,12 +237,12 @@ export function StudentRecordsPage() {
             {canExport && (
               <button
                 type="button"
-                onClick={() => void handleExportCsv()}
+                onClick={() => void handleExportExcel()}
                 disabled={exporting}
                 className="btn-primary"
               >
                 <IconDownload className="h-4 w-4" />
-                <span>{exporting ? 'Exporting CSV…' : 'Export CSV'}</span>
+                <span>{exporting ? 'Exporting Excel…' : 'Export Excel (.xlsx)'}</span>
               </button>
             )}
           </div>
@@ -342,7 +343,7 @@ export function StudentRecordsPage() {
                 title="No matching student records"
                 description={
                   totalCount === 0
-                    ? 'Add students here or upload faculty CSV lists in Faculties & Roster.'
+                    ? 'Add students here or upload faculty Excel (.xlsx) lists in Faculties & Roster.'
                     : 'Adjust your search prefix, faculty filter, or attendance percentage filter.'
                 }
               />
@@ -353,8 +354,8 @@ export function StudentRecordsPage() {
                 <table className="min-w-full divide-y divide-line text-sm">
                   <thead className="bg-canvas text-left text-xs font-medium text-subtle">
                     <tr>
-                      <th className="px-4 py-3">Reg No</th>
-                      <th className="px-4 py-3">Student &amp; Email</th>
+                      <th className="px-4 py-3">Register No</th>
+                      <th className="px-4 py-3">Name, Programme &amp; School</th>
                       <th className="px-4 py-3">NSS Faculty</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3 text-right">Events</th>
@@ -374,10 +375,12 @@ export function StudentRecordsPage() {
                           {stu.registrationNumber}
                         </td>
                         <td className="px-4 py-3.5">
-                          {stu.studentName && (
-                            <p className="font-medium text-ink">{stu.studentName}</p>
-                          )}
-                          <p className="text-xs text-muted">{stu.email}</p>
+                          <p className="font-medium text-ink">{stu.studentName || '—'}</p>
+                          <p className="text-xs text-muted">
+                            {[stu.programme, stu.department].filter(Boolean).join(' · ') ||
+                              stu.email ||
+                              '—'}
+                          </p>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-xs">
                           {stu.facultyName ? (
@@ -508,7 +511,7 @@ export function StudentRecordsPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="modalRegNo" className="label-text text-xs">
-                Registration Number *
+                Register No *
               </label>
               <input
                 id="modalRegNo"
@@ -522,32 +525,47 @@ export function StudentRecordsPage() {
             </div>
             <div>
               <label htmlFor="modalStudentName" className="label-text text-xs">
-                Student Name
+                Name *
               </label>
               <input
                 id="modalStudentName"
                 type="text"
-                placeholder="Full Name"
+                placeholder="Student Full Name"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 className="input-field py-2 text-xs"
+                required
               />
             </div>
           </div>
 
-          <div>
-            <label htmlFor="modalStudentEmail" className="label-text text-xs">
-              Institutional VIT Email *
-            </label>
-            <input
-              id="modalStudentEmail"
-              type="email"
-              placeholder="student.name2023@vitstudent.ac.in"
-              value={newEmail}
-              onChange={(e) => setNewEmail(e.target.value)}
-              className="input-field py-2 text-xs"
-              required
-            />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="modalStudentProg" className="label-text text-xs">
+                Programme
+              </label>
+              <input
+                id="modalStudentProg"
+                type="text"
+                placeholder="e.g., B.Tech - CSE"
+                value={newProgramme}
+                onChange={(e) => setNewProgramme(e.target.value)}
+                className="input-field py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor="modalStudentDept" className="label-text text-xs">
+                School
+              </label>
+              <input
+                id="modalStudentDept"
+                type="text"
+                placeholder="e.g., SCOPE"
+                value={newDept}
+                onChange={(e) => setNewDept(e.target.value)}
+                className="input-field py-2 text-xs"
+              />
+            </div>
           </div>
 
           <div>
@@ -569,33 +587,18 @@ export function StudentRecordsPage() {
             </select>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="modalStudentDept" className="label-text text-xs">
-                Department
-              </label>
-              <input
-                id="modalStudentDept"
-                type="text"
-                placeholder="e.g., SCOPE"
-                value={newDept}
-                onChange={(e) => setNewDept(e.target.value)}
-                className="input-field py-2 text-xs"
-              />
-            </div>
-            <div>
-              <label htmlFor="modalStudentYear" className="label-text text-xs">
-                Academic Year
-              </label>
-              <input
-                id="modalStudentYear"
-                type="text"
-                placeholder="2026–27"
-                value={newYear}
-                onChange={(e) => setNewYear(e.target.value)}
-                className="input-field py-2 text-xs"
-              />
-            </div>
+          <div>
+            <label htmlFor="modalStudentEmail" className="label-text text-xs">
+              VIT Email (Optional — auto-linked on first sign-in)
+            </label>
+            <input
+              id="modalStudentEmail"
+              type="email"
+              placeholder="student.name2023@vitstudent.ac.in"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              className="input-field py-2 text-xs"
+            />
           </div>
 
           <div className="flex justify-end gap-2 border-t border-line pt-4">

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { doc, onSnapshot } from 'firebase/firestore';
-import Papa from 'papaparse';
 import type {
   AttendanceUploadLog,
   AttendanceUploadPreview,
@@ -20,9 +19,9 @@ import { LoadingScreen } from '@/components/common/LoadingScreen';
 import { EventStatusBadge } from '@/components/common/StatusBadge';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { api } from '@/lib/api';
+import { downloadExcelTemplate, parseExcelFile } from '@/lib/excel';
 import { firestoreDb } from '@/lib/firebase';
 import {
-  downloadTextFile,
   formatCreditHours,
   formatDateTime,
   formatEventDate,
@@ -107,7 +106,7 @@ export function UploadAttendancePage() {
   const getCurrentRegistrationNumbers = (): string[] =>
     method === 'manual' ? parseManualRegistrationNumbers(manualText) : csvRegNos;
 
-  const handleCsvFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     setPreview(null);
     setActiveJob(null);
@@ -119,50 +118,50 @@ export function UploadAttendancePage() {
       return;
     }
 
-    if (!file.name.toLowerCase().endsWith('.csv')) {
-      setError('Please upload a valid .csv file containing a registration_number column.');
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls')) {
+      setError('Please upload a valid Excel workbook (.xlsx or .xls) containing a Register No column.');
       return;
     }
 
     setCsvFileName(file.name);
 
-    Papa.parse<Record<string, string>>(file, {
-      header: true,
-      skipEmptyLines: true,
-      transformHeader: (header) => header.trim().toLowerCase().replace(/^\uFEFF/, ''),
-      complete: (results) => {
-        const fields = results.meta.fields ?? [];
-        const regColumn = fields.find(
-          (f) =>
-            f === 'registration_number' ||
-            f === 'reg_no' ||
-            f === 'regno' ||
-            f === 'registration number'
-        );
+    try {
+      const { headers, rows } = await parseExcelFile(file);
+      const regColumn = headers.find(
+        (h) =>
+          h === 'register no' ||
+          h === 'register number' ||
+          h === 'registration number' ||
+          h === 'registration no' ||
+          h === 'reg no' ||
+          h === 'regno' ||
+          h.includes('register')
+      );
 
-        if (!regColumn) {
-          setError('CSV file must include a header column named "registration_number".');
-          setCsvRegNos([]);
-          return;
-        }
-
-        const extracted = results.data
-          .map((row) => String(row[regColumn] ?? '').trim())
-          .filter((val) => val.length > 0);
-
-        if (extracted.length === 0) {
-          setError('No registration numbers were found in the uploaded CSV file.');
-          setCsvRegNos([]);
-          return;
-        }
-
-        setCsvRegNos(extracted);
-      },
-      error: (parseErr) => {
-        setError(`Failed to parse CSV file: ${parseErr.message}`);
+      if (!regColumn) {
+        setError('Excel file must include a header column named "Register No".');
         setCsvRegNos([]);
-      },
-    });
+        return;
+      }
+
+      const extracted = rows
+        .map((row) => String(row[regColumn] ?? '').trim())
+        .filter((val) => val.length > 0);
+
+      if (extracted.length === 0) {
+        setError('No register numbers were found in the uploaded Excel file.');
+        setCsvRegNos([]);
+        return;
+      }
+
+      setCsvRegNos(extracted);
+    } catch (parseErr) {
+      setError(
+        `Failed to parse Excel file: ${parseErr instanceof Error ? parseErr.message : 'Invalid file'}`
+      );
+      setCsvRegNos([]);
+    }
   };
 
   const handlePreview = async () => {
@@ -179,7 +178,7 @@ export function UploadAttendancePage() {
       setError(
         method === 'manual'
           ? 'Please enter at least one student registration number.'
-          : 'Please upload a CSV file containing student registration numbers.'
+          : 'Please upload an Excel (.xlsx) file containing student Register Numbers.'
       );
       return;
     }
@@ -258,9 +257,16 @@ export function UploadAttendancePage() {
     }
   };
 
-  const handleDownloadSampleCsv = () => {
-    const sample = '\uFEFFregistration_number\r\n23MID0001\r\n23MID0002\r\n23MID0003\r\n';
-    downloadTextFile(sample, 'nss-attendance-template.csv');
+  const handleDownloadSampleExcel = () => {
+    downloadExcelTemplate({
+      sheetName: 'Attendance',
+      headers: ['Programme', 'Register No', 'Name', 'School'],
+      rows: [
+        ['B.Tech - CSE', '23BCE0001', 'Sample Student One', 'SCOPE'],
+        ['M.Tech Integrated', '23MID0283', 'Sample Student Two', 'SCOPE'],
+      ],
+      filename: 'nss-attendance-template.xlsx',
+    });
   };
 
   const progressPercent =
@@ -278,8 +284,8 @@ export function UploadAttendancePage() {
             Attendance Management
           </h1>
           <p className="mt-1 text-sm text-subtle">
-            Record manual attendance or upload CSV files for 2,000+ students in idempotent,
-            retryable atomic batches below Firestore&rsquo;s 500-write limit.
+            Record manual attendance or upload Excel (.xlsx) files for 2,000+ students in
+            idempotent, retryable atomic batches below Firestore&rsquo;s 500-write limit.
           </p>
         </div>
 
@@ -441,7 +447,7 @@ export function UploadAttendancePage() {
                         : 'text-muted hover:text-ink'
                     }`}
                   >
-                    Method B: CSV Upload
+                    Method B: Excel (.xlsx) Upload
                   </button>
                   <button
                     type="button"
@@ -463,11 +469,11 @@ export function UploadAttendancePage() {
                 {method === 'csv' && (
                   <button
                     type="button"
-                    onClick={handleDownloadSampleCsv}
+                    onClick={handleDownloadSampleExcel}
                     className="btn-secondary px-3 py-1.5 text-xs"
                   >
                     <IconDownload className="h-3.5 w-3.5" />
-                    Download CSV Template
+                    Download Excel Template (.xlsx)
                   </button>
                 )}
               </div>
@@ -475,11 +481,11 @@ export function UploadAttendancePage() {
               {method === 'manual' ? (
                 <div>
                   <label htmlFor="manualRegInput" className="label-text">
-                    Student Registration Numbers
+                    Student Register Numbers
                   </label>
                   <p className="mb-2 text-xs text-subtle">
-                    Enter one registration number per line, comma-separated, or pasted from Excel.
-                    Student roster names and emails will be shown for confirmation before saving.
+                    Enter one register number per line, comma-separated, or pasted from Excel.
+                    Student roster names will be shown for confirmation before saving.
                   </p>
                   <textarea
                     id="manualRegInput"
@@ -503,23 +509,23 @@ export function UploadAttendancePage() {
               ) : (
                 <div className="space-y-3">
                   <label
-                    htmlFor="csvUploadInput"
+                    htmlFor="excelUploadInput"
                     className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line bg-canvas px-6 py-10 text-center transition-colors hover:border-forest hover:bg-sage-soft"
                   >
                     <IconUpload className="h-6 w-6 text-forest" />
                     <p className="mt-3 text-sm font-medium text-ink">
-                      {csvFileName || 'Select attendance CSV file'}
+                      {csvFileName || 'Select attendance Excel file (.xlsx / .xls)'}
                     </p>
                     <p className="mt-1 text-xs text-subtle">
-                      Requires column <code className="font-mono text-ink">registration_number</code>{' '}
-                      (supports 2,000–15,000 rows)
+                      Reads column <code className="font-mono text-ink">Register No</code>{' '}
+                      (accepts your <code className="font-mono text-ink">Programme, Register No, Name, School</code> Excel sheet)
                     </p>
                     <input
-                      id="csvUploadInput"
+                      id="excelUploadInput"
                       type="file"
-                      accept=".csv,text/csv"
+                      accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
                       disabled={runningJob}
-                      onChange={handleCsvFileChange}
+                      onChange={(e) => void handleExcelFileChange(e)}
                       className="sr-only"
                     />
                   </label>

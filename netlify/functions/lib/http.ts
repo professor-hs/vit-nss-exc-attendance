@@ -47,6 +47,21 @@ export function csvResponse(filename: string, csvContent: string): HandlerRespon
   };
 }
 
+export function excelResponse(filename: string, buffer: Buffer): HandlerResponse {
+  return {
+    statusCode: 200,
+    headers: {
+      'Content-Type':
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+    body: buffer.toString('base64'),
+    isBase64Encoded: true,
+  };
+}
+
 export function parseJsonBody<T>(event: HandlerEvent): T {
   if (!event.body) {
     throw new HttpError(400, 'Request body is required.', 'EMPTY_BODY');
