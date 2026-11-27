@@ -34,17 +34,19 @@ describe('VIT Registration Number Validation', () => {
   });
 });
 
-describe('VIT Student Email Domain Validation', () => {
-  it('accepts official @vitstudent.ac.in emails', () => {
+describe('VIT Email Domain Validation', () => {
+  it('accepts official @vitstudent.ac.in and @vit.ac.in emails', () => {
     expect(isValidVitStudentEmail('student.name2023@vitstudent.ac.in')).toBe(true);
     expect(isValidVitStudentEmail('  23MID0283@VITSTUDENT.AC.IN ')).toBe(true);
+    expect(isValidVitStudentEmail('vitnss@vit.ac.in')).toBe(true);
+    expect(isValidVitStudentEmail('faculty@VIT.AC.IN')).toBe(true);
   });
 
   it('rejects personal Gmail and external institutional domains', () => {
     expect(isValidVitStudentEmail('student@gmail.com')).toBe(false);
     expect(isValidVitStudentEmail('student@vitstudent.ac.in.evil.com')).toBe(false);
     expect(isValidVitStudentEmail('student@othervitstudent.ac.in')).toBe(false);
-    expect(isValidVitStudentEmail('student@vit.ac.in')).toBe(false);
+    expect(isValidVitStudentEmail('student@othervit.ac.in')).toBe(false);
     expect(isValidVitStudentEmail('')).toBe(false);
   });
 });

@@ -13,7 +13,7 @@ service cloud.firestore {
     function isVitStudentEmail() {
       return isAuthenticated()
         && request.auth.token.email is string
-        && request.auth.token.email.lower().matches('.*@vitstudent\\.ac\\.in$');
+        && request.auth.token.email.lower().matches('.*@(vitstudent|vit)\\.ac\\.in$');
     }
 
     // Server-controlled admin privileges ONLY via Firebase custom claims.

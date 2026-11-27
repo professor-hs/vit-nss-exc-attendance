@@ -16,7 +16,7 @@ import { useAuth } from '@/context/AuthContext';
 const FAQ_ITEMS = [
   {
     q: 'Which Google account should students use to sign in?',
-    a: 'Students must sign in with their verified institutional Google account ending in @vitstudent.ac.in. Personal Gmail accounts and external domains are rejected on both client and server.',
+    a: 'Sign in with your verified institutional Google account ending in @vitstudent.ac.in or @vit.ac.in. Personal Gmail accounts and external domains are rejected on both client and server.',
   },
   {
     q: 'What if an NSS event I attended is missing from my dashboard?',
@@ -239,8 +239,9 @@ export function LandingPage() {
             </div>
 
             <p className="mt-4 text-xs text-subtle">
-              Students authenticate exclusively with verified{' '}
-              <code className="font-mono text-ink">@vitstudent.ac.in</code> Google accounts.
+              Authenticate exclusively with verified{' '}
+              <code className="font-mono text-ink">@vitstudent.ac.in</code> or{' '}
+              <code className="font-mono text-ink">@vit.ac.in</code> Google accounts.
             </p>
           </div>
 
@@ -365,7 +366,7 @@ export function LandingPage() {
                 {
                   step: '01',
                   title: 'Sign in with VIT Google OAuth',
-                  desc: 'Students authenticate using Firebase Google OAuth restricted strictly to verified @vitstudent.ac.in email addresses.',
+                  desc: 'Authenticate using Firebase Google OAuth restricted strictly to verified @vitstudent.ac.in and @vit.ac.in email addresses.',
                 },
                 {
                   step: '02',

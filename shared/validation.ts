@@ -1,6 +1,7 @@
 import type { EventStatus, SemesterStatus } from './types';
 
 export const VIT_STUDENT_DOMAIN = '@vitstudent.ac.in';
+export const ALLOWED_VIT_EMAIL_DOMAINS = ['@vitstudent.ac.in', '@vit.ac.in'] as const;
 
 /**
  * Standard VIT Vellore Registration Number format:
@@ -61,7 +62,7 @@ export function isValidVitStudentEmail(email: string): boolean {
   if (parts.length !== 2) return false;
   const [localPart, domainPart] = parts;
   if (!localPart || localPart.length < 2) return false;
-  return `@${domainPart}` === VIT_STUDENT_DOMAIN;
+  return (ALLOWED_VIT_EMAIL_DOMAINS as readonly string[]).includes(`@${domainPart}`);
 }
 
 export function normalizeSemesterId(input: string): string {

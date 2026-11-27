@@ -532,14 +532,14 @@ export const handler: Handler = async (event) => {
       }
 
       // Email is OPTIONAL (Excel sheets may only have Programme, Register No, Name, School).
-      // If provided, it must be a valid @vitstudent.ac.in address.
+      // If provided, it must be a valid @vitstudent.ac.in or @vit.ac.in address.
       if (email && !isValidVitStudentEmail(email)) {
         rejected.push({
           rowNumber,
           registrationNumber: regNo,
           email,
           reason: 'INVALID_EMAIL_DOMAIN',
-          message: 'If provided, email must be a valid @vitstudent.ac.in address.',
+          message: 'If provided, email must be a valid @vitstudent.ac.in or @vit.ac.in address.',
         });
         return;
       }

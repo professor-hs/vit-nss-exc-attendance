@@ -23,7 +23,7 @@ import {
 } from '@/lib/firebase';
 
 export const VIT_DOMAIN_ERROR_MESSAGE =
-  'Access restricted. Please sign in using your official VIT student email ID.';
+  'Access restricted. Please sign in using your official @vitstudent.ac.in or @vit.ac.in email ID.';
 
 interface AuthContextValue {
   firebaseUser: FirebaseUser | null;

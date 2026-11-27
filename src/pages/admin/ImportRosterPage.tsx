@@ -334,7 +334,7 @@ export function ImportRosterPage() {
       return;
     }
     if (email && !isValidVitStudentEmail(email)) {
-      setError('If entered, email must end with @vitstudent.ac.in.');
+      setError('If entered, email must end with @vitstudent.ac.in or @vit.ac.in.');
       return;
     }
 

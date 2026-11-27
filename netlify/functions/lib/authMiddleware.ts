@@ -12,7 +12,7 @@ import { getAdminAuth, getAdminDb } from './firebaseAdmin';
 import { HttpError } from './http';
 
 export const DOMAIN_RESTRICTION_MESSAGE =
-  'Access restricted. Please sign in using your official VIT student email ID.';
+  'Access restricted. Please sign in using your official @vitstudent.ac.in or @vit.ac.in email ID.';
 
 export interface AuthenticatedContext {
   uid: string;

@@ -81,7 +81,7 @@ export class FirestoreRosterVerifier implements StudentIdentityVerifier {
         verified: false,
         registrationNumber: regNo,
         reason: 'EMAIL_MISMATCH',
-        message: 'Only official @vitstudent.ac.in Google accounts may verify a student record.',
+        message: 'Only official @vitstudent.ac.in or @vit.ac.in Google accounts may verify a student record.',
       };
     }
 
