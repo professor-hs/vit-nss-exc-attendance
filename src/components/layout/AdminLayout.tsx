@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { ADMIN_ROLE_LABELS, hasAdminPermission, type AdminPermission } from '@shared/roles';
+import { preloadAdminRoute, preloadCoreAdminRoutes } from '@/lib/routePreload';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { IconClose, IconLogout, IconMenu } from '@/components/common/Icons';
 import { useAuth } from '@/context/AuthContext';
@@ -28,6 +29,14 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   const { profile, adminRole, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  // Quietly preload admin page bundles right after first paint so sidebar navigation is instant
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      preloadCoreAdminRoutes();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const visibleNavItems = navItems.filter(
     (item) => !item.permission || hasAdminPermission(adminRole, item.permission)
   );
@@ -42,6 +51,8 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
           to={item.to}
           end={item.end}
           onClick={onNavigate}
+          onMouseEnter={() => preloadAdminRoute(item.to)}
+          onFocus={() => preloadAdminRoute(item.to)}
           className={({ isActive }) =>
             `block rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
               isActive

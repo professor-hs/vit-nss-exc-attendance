@@ -82,7 +82,13 @@ export async function authenticateRequest(
   }
 
   const email = normalizeEmail(rawEmail);
-  const adminRole = await resolveEffectiveAdminRole(email, decodedToken);
+  const userRef = db.collection('users').doc(decodedToken.uid);
+
+  // Run admin role resolution and user profile lookup in parallel to halve Firestore round-trips
+  const [adminRole, userSnap] = await Promise.all([
+    resolveEffectiveAdminRole(email, decodedToken),
+    userRef.get(),
+  ]);
   const isAdmin = adminRole !== null;
 
   if (!isAdmin && (decodedToken.admin === true || decodedToken.role === 'admin')) {
@@ -118,8 +124,6 @@ export async function authenticateRequest(
     }
   }
 
-  const userRef = db.collection('users').doc(decodedToken.uid);
-  const userSnap = await userRef.get();
   const now = new Date().toISOString();
 
   const displayName = (decodedToken.name as string | undefined) ?? email.split('@')[0];

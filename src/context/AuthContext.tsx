@@ -13,9 +13,50 @@ import {
   type AdminRole,
   type AttendancePolicyConfig,
   type SemesterRecord,
+  type SessionResponse,
   type UserProfile,
 } from '@shared/types';
-import { api, ApiError } from '@/lib/api';
+import { api, ApiError, clearApiCache } from '@/lib/api';
+
+const SESSION_CACHE_KEY = 'nss_exc_session_v1';
+
+function readCachedSession(uid: string): SessionResponse | null {
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { uid?: string; ts?: number; session?: SessionResponse };
+    if (
+      parsed.uid === uid &&
+      parsed.session &&
+      typeof parsed.ts === 'number' &&
+      Date.now() - parsed.ts < 30 * 60 * 1000
+    ) {
+      return parsed.session;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function writeCachedSession(uid: string, session: SessionResponse): void {
+  try {
+    window.sessionStorage.setItem(
+      SESSION_CACHE_KEY,
+      JSON.stringify({ uid, ts: Date.now(), session })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearCachedSession(): void {
+  try {
+    window.sessionStorage.removeItem(SESSION_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 import {
   createVitGoogleProvider,
   firebaseAuth,
@@ -58,6 +99,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const syncServerSession = useCallback(async (user: FirebaseUser | null) => {
     if (!user) {
+      clearCachedSession();
+      clearApiCache();
       setFirebaseUser(null);
       setProfile(null);
       setIsAdmin(false);
@@ -66,9 +109,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    setFirebaseUser(user);
+
+    // Instant session hydration on page refresh (0ms UI render while re-verifying in background)
+    const cached = readCachedSession(user.uid);
+    if (cached) {
+      setProfile(cached.user);
+      setPolicy(cached.policy);
+      setSemesters(cached.semesters?.length ? cached.semesters : [DEFAULT_SEMESTER]);
+      setIsAdmin(cached.isAdmin);
+      setAdminRole(cached.adminRole ?? null);
+      setAuthError(null);
+      setLoading(false);
+    }
+
     try {
-      setFirebaseUser(user);
       const session = await api.getSession();
+      writeCachedSession(user.uid, session);
       setProfile(session.user);
       setPolicy(session.policy);
       setSemesters(session.semesters?.length ? session.semesters : [DEFAULT_SEMESTER]);
@@ -77,6 +134,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthError(null);
     } catch (err) {
       console.error('[AuthContext] Server session verification failed:', err);
+      const isAuthRejected =
+        err instanceof ApiError &&
+        (err.status === 401 || err.status === 403 || err.code === 'INVALID_EMAIL_DOMAIN');
+
+      // If we already hydrated a valid session and hit a transient 5xx/network blip, don't kick the user out
+      if (cached && !isAuthRejected) {
+        return;
+      }
+
+      clearCachedSession();
       const isForbidden =
         err instanceof ApiError && (err.status === 403 || err.code === 'INVALID_EMAIL_DOMAIN');
 
@@ -178,6 +245,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     setAuthError(null);
+    clearCachedSession();
+    clearApiCache();
     if (firebaseAuth) {
       await signOut(firebaseAuth);
     }

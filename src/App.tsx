@@ -14,37 +14,45 @@ import { StudentDashboardPage } from '@/pages/StudentDashboardPage';
 import { TermsOfServicePage } from '@/pages/TermsOfServicePage';
 import { VerifyStudentPage } from '@/pages/VerifyStudentPage';
 
-// Route-level code splitting for Admin Portal modules
+import {
+  loadAdminDashboard,
+  loadAdminSettings,
+  loadAuditLogs,
+  loadImportRoster,
+  loadManageEvents,
+  loadReportsAnalytics,
+  loadSemesters,
+  loadStudentRecords,
+  loadUploadAttendance,
+} from '@/lib/routePreload';
+
+// Route-level code splitting with preloader hooks so admin page switches are instant (0ms chunk wait)
 const AdminDashboardPage = lazy(() =>
-  import('@/pages/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage }))
+  loadAdminDashboard().then((m) => ({ default: m.AdminDashboardPage }))
 );
 const ManageEventsPage = lazy(() =>
-  import('@/pages/admin/ManageEventsPage').then((m) => ({ default: m.ManageEventsPage }))
+  loadManageEvents().then((m) => ({ default: m.ManageEventsPage }))
 );
 const UploadAttendancePage = lazy(() =>
-  import('@/pages/admin/UploadAttendancePage').then((m) => ({
-    default: m.UploadAttendancePage,
-  }))
+  loadUploadAttendance().then((m) => ({ default: m.UploadAttendancePage }))
 );
 const StudentRecordsPage = lazy(() =>
-  import('@/pages/admin/StudentRecordsPage').then((m) => ({ default: m.StudentRecordsPage }))
+  loadStudentRecords().then((m) => ({ default: m.StudentRecordsPage }))
 );
 const ImportRosterPage = lazy(() =>
-  import('@/pages/admin/ImportRosterPage').then((m) => ({ default: m.ImportRosterPage }))
+  loadImportRoster().then((m) => ({ default: m.ImportRosterPage }))
 );
 const SemestersPage = lazy(() =>
-  import('@/pages/admin/SemestersPage').then((m) => ({ default: m.SemestersPage }))
+  loadSemesters().then((m) => ({ default: m.SemestersPage }))
 );
 const ReportsAnalyticsPage = lazy(() =>
-  import('@/pages/admin/ReportsAnalyticsPage').then((m) => ({
-    default: m.ReportsAnalyticsPage,
-  }))
+  loadReportsAnalytics().then((m) => ({ default: m.ReportsAnalyticsPage }))
 );
 const AuditLogsPage = lazy(() =>
-  import('@/pages/admin/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage }))
+  loadAuditLogs().then((m) => ({ default: m.AuditLogsPage }))
 );
 const AdminSettingsPage = lazy(() =>
-  import('@/pages/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage }))
+  loadAdminSettings().then((m) => ({ default: m.AdminSettingsPage }))
 );
 
 export function App() {

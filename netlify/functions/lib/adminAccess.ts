@@ -7,6 +7,11 @@ import { HttpError } from './http';
 
 const COLLECTION = 'adminAccess';
 const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ACCESS_CACHE_TTL_MS = 30_000;
+const accessDocCache = new Map<
+  string,
+  { exists: boolean; data: Partial<AdminAccessDoc> | null; ts: number }
+>();
 
 interface AdminAccessDoc {
   email: string;
@@ -68,9 +73,19 @@ export async function resolveEffectiveAdminRole(
   const db = getAdminDb();
 
   try {
-    const accessSnap = await db.collection(COLLECTION).doc(normalizedEmail).get();
-    if (accessSnap.exists) {
-      const data = accessSnap.data() as Partial<AdminAccessDoc>;
+    const cached = accessDocCache.get(normalizedEmail);
+    let exists = false;
+    let data: Partial<AdminAccessDoc> | null = null;
+    if (cached && Date.now() - cached.ts < ACCESS_CACHE_TTL_MS) {
+      exists = cached.exists;
+      data = cached.data;
+    } else {
+      const accessSnap = await db.collection(COLLECTION).doc(normalizedEmail).get();
+      exists = accessSnap.exists;
+      data = accessSnap.exists ? (accessSnap.data() as Partial<AdminAccessDoc>) : null;
+      accessDocCache.set(normalizedEmail, { exists, data, ts: Date.now() });
+    }
+    if (exists && data) {
       if (data.isActive === false) {
         return null;
       }
@@ -276,6 +291,7 @@ export async function upsertAdminAccess(params: {
   };
 
   await docRef.set(record, { merge: true });
+  accessDocCache.set(email, { exists: true, data: record, ts: Date.now() });
   await syncUserAuthClaims(email, params.adminRole);
 
   const entries = await listAdminAccessEntries();
@@ -346,6 +362,7 @@ export async function removeAdminAccess(params: {
     },
     { merge: true }
   );
+  accessDocCache.delete(email);
 
   await syncUserAuthClaims(email, null);
 

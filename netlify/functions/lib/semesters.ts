@@ -7,11 +7,22 @@ import {
 } from '../../../shared/types';
 import { getAdminDb } from './firebaseAdmin';
 
+const SEMESTERS_CACHE_TTL_MS = 30_000;
+let cachedSemesters: { list: SemesterRecord[]; ts: number } | null = null;
+
+function invalidateSemestersCache(): void {
+  cachedSemesters = null;
+}
+
 /**
  * Ensures the default Fall Semester 2026–27 document exists in `semesters/`
  * and returns all semesters ordered newest first.
  */
 export async function listSemesters(): Promise<SemesterRecord[]> {
+  if (cachedSemesters && Date.now() - cachedSemesters.ts < SEMESTERS_CACHE_TTL_MS) {
+    return cachedSemesters.list;
+  }
+
   const db = getAdminDb();
   const colRef = db.collection('semesters');
   const snap = await colRef.get();
@@ -22,6 +33,7 @@ export async function listSemesters(): Promise<SemesterRecord[]> {
       createdAt: new Date().toISOString(),
     };
     await colRef.doc(seeded.semesterId).set(seeded);
+    cachedSemesters = { list: [seeded], ts: Date.now() };
     return [seeded];
   }
 
@@ -37,11 +49,16 @@ export async function listSemesters(): Promise<SemesterRecord[]> {
     return (b.startDate || '').localeCompare(a.startDate || '');
   });
 
+  cachedSemesters = { list: semesters, ts: Date.now() };
   return semesters;
 }
 
 export async function getSemesterById(semesterId: string): Promise<SemesterRecord | null> {
   const cleanId = semesterId.trim().toLowerCase() || DEFAULT_SEMESTER_ID;
+  if (cachedSemesters && Date.now() - cachedSemesters.ts < SEMESTERS_CACHE_TTL_MS) {
+    const hit = cachedSemesters.list.find((s) => s.semesterId === cleanId);
+    if (hit) return hit;
+  }
   const db = getAdminDb();
   const snap = await db.collection('semesters').doc(cleanId).get();
 
@@ -111,6 +128,7 @@ export async function refreshSemesterEventCounts(
       },
       { merge: true }
     );
+  invalidateSemestersCache();
 
   return { eligibleEventCount, totalEventsCount, totalCreditHoursConducted };
 }
@@ -152,5 +170,6 @@ export async function upsertSemester(params: {
   };
 
   await docRef.set(record, { merge: true });
+  invalidateSemestersCache();
   return record;
 }

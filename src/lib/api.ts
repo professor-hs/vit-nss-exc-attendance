@@ -38,6 +38,15 @@ export class ApiError extends Error {
   }
 }
 
+const GET_CACHE_TTL_MS = 90_000;
+const responseCache = new Map<string, { data: unknown; ts: number }>();
+const inFlightGets = new Map<string, Promise<unknown>>();
+
+export function clearApiCache(): void {
+  responseCache.clear();
+  inFlightGets.clear();
+}
+
 async function getAuthHeader(): Promise<Record<string, string>> {
   const user = firebaseAuth?.currentUser;
   if (!user) {
@@ -49,33 +58,19 @@ async function getAuthHeader(): Promise<Record<string, string>> {
   };
 }
 
-async function requestJson<T>(
-  endpoint: string,
-  options: {
-    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-    body?: unknown;
-    query?: Record<string, string | number | undefined>;
-  } = {}
+async function fetchJsonOnce<T>(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  body?: unknown
 ): Promise<T> {
-  const headers = await getAuthHeader();
-  const params = new URLSearchParams();
-  if (options.query) {
-    Object.entries(options.query).forEach(([key, value]) => {
-      if (value !== undefined && value !== '') {
-        params.set(key, String(value));
-      }
-    });
-  }
-  const queryString = params.toString();
-  const url = `${API_BASE}/${endpoint}${queryString ? `?${queryString}` : ''}`;
-
   const response = await fetch(url, {
-    method: options.method ?? 'GET',
+    method,
     headers: {
       ...headers,
-      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   const text = await response.text();
@@ -96,6 +91,93 @@ async function requestJson<T>(
   }
 
   return parsed as T;
+}
+
+async function requestJson<T>(
+  endpoint: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    query?: Record<string, string | number | undefined>;
+  } = {}
+): Promise<T> {
+  const method = options.method ?? 'GET';
+  const params = new URLSearchParams();
+  if (options.query) {
+    Object.entries(options.query).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') {
+        params.set(key, String(value));
+      }
+    });
+  }
+  const queryString = params.toString();
+  const url = `${API_BASE}/${endpoint}${queryString ? `?${queryString}` : ''}`;
+
+  const isGet = method === 'GET';
+  const uidPrefix = firebaseAuth?.currentUser?.uid ?? 'anon';
+  const isRefreshForced = Boolean(options.query?.refresh);
+  const skipCache =
+    !isGet ||
+    endpoint === 'auth-session' ||
+    (endpoint === 'get-upload-status' && Boolean(options.query?.uploadId));
+
+  // Build normalized cache key (strip `refresh` param so forced refreshes warm the normal key)
+  const cacheParams = new URLSearchParams(params);
+  cacheParams.delete('refresh');
+  const cacheQs = cacheParams.toString();
+  const cacheKey = `${uidPrefix}:${endpoint}${cacheQs ? `?${cacheQs}` : ''}`;
+
+  if (!skipCache && !isRefreshForced) {
+    const cached = responseCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < GET_CACHE_TTL_MS) {
+      return cached.data as T;
+    }
+    const existingFlight = inFlightGets.get(cacheKey);
+    if (existingFlight) {
+      return existingFlight as Promise<T>;
+    }
+  }
+
+  const execute = async (): Promise<T> => {
+    const headers = await getAuthHeader();
+    try {
+      const data = await fetchJsonOnce<T>(url, method, headers, options.body);
+      if (isGet) {
+        if (!skipCache) {
+          responseCache.set(cacheKey, { data, ts: Date.now() });
+        }
+      } else {
+        // Any write invalidates cached GET views so subsequent loads always reflect mutations
+        responseCache.clear();
+      }
+      return data;
+    } catch (err) {
+      // Auto-retry GET requests once after 500ms on transient 502/503/504 or network glitches
+      const isTransient =
+        isGet &&
+        ((err instanceof ApiError && [502, 503, 504].includes(err.status)) ||
+          !(err instanceof ApiError));
+      if (isTransient) {
+        await new Promise((r) => window.setTimeout(r, 500));
+        const retryData = await fetchJsonOnce<T>(url, method, headers, options.body);
+        if (!skipCache) {
+          responseCache.set(cacheKey, { data: retryData, ts: Date.now() });
+        }
+        return retryData;
+      }
+      throw err;
+    }
+  };
+
+  if (isGet && !skipCache) {
+    const promise = execute().finally(() => {
+      inFlightGets.delete(cacheKey);
+    });
+    inFlightGets.set(cacheKey, promise);
+    return promise;
+  }
+
+  return execute();
 }
 
 export const api = {

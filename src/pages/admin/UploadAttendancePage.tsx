@@ -61,16 +61,15 @@ export function UploadAttendancePage() {
   const loadInitialData = useCallback(async () => {
     setLoadingEvents(true);
     try {
-      const [eventsRes, uploadsRes, semestersRes] = await Promise.all([
+      const [eventsRes, uploadsRes] = await Promise.all([
         api.listEvents(),
         api.getUploadStatus(),
-        api.listSemesters(),
       ]);
       const activeEvents = eventsRes.events.filter((e) => e.status !== 'Archived');
       setEvents(activeEvents);
       setRecentUploads(uploadsRes.uploads ?? []);
-      if (semestersRes.semesters?.length) {
-        setSemesters(semestersRes.semesters);
+      if (initialSemesters.length > 0) {
+        setSemesters(initialSemesters);
       }
 
       const queryEventId = searchParams.get('eventId');
@@ -88,7 +87,7 @@ export function UploadAttendancePage() {
     } finally {
       setLoadingEvents(false);
     }
-  }, [searchParams, policy.activeSemesterId]);
+  }, [searchParams, policy.activeSemesterId, initialSemesters]);
 
   useEffect(() => {
     void loadInitialData();

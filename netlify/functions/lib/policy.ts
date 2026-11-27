@@ -6,15 +6,22 @@ import {
 import { getAdminDb } from './firebaseAdmin';
 
 const POLICY_DOC_PATH = 'settings/attendancePolicy';
+const POLICY_CACHE_TTL_MS = 30_000;
+let cachedPolicy: { value: AttendancePolicyConfig; ts: number } | null = null;
 
 export async function getAttendancePolicy(): Promise<AttendancePolicyConfig> {
+  if (cachedPolicy && Date.now() - cachedPolicy.ts < POLICY_CACHE_TTL_MS) {
+    return cachedPolicy.value;
+  }
   const db = getAdminDb();
   const snap = await db.doc(POLICY_DOC_PATH).get();
   if (!snap.exists) {
-    return { ...DEFAULT_ATTENDANCE_POLICY };
+    const fallback = { ...DEFAULT_ATTENDANCE_POLICY };
+    cachedPolicy = { value: fallback, ts: Date.now() };
+    return fallback;
   }
   const data = snap.data() as Partial<AttendancePolicyConfig>;
-  return {
+  const resolved: AttendancePolicyConfig = {
     activeSemesterId: data.activeSemesterId || DEFAULT_SEMESTER_ID,
     activeSemester: data.activeSemester || DEFAULT_ATTENDANCE_POLICY.activeSemester,
     availableSemesters:
@@ -40,6 +47,8 @@ export async function getAttendancePolicy(): Promise<AttendancePolicyConfig> {
     updatedAt: data.updatedAt,
     updatedBy: data.updatedBy,
   };
+  cachedPolicy = { value: resolved, ts: Date.now() };
+  return resolved;
 }
 
 export async function saveAttendancePolicy(
@@ -80,5 +89,6 @@ export async function saveAttendancePolicy(
   };
 
   await db.doc(POLICY_DOC_PATH).set(sanitized, { merge: true });
+  cachedPolicy = { value: sanitized, ts: Date.now() };
   return sanitized;
 }
