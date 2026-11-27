@@ -74,6 +74,7 @@ export const handler: Handler = async (event) => {
     const attendedEventIds = new Set(presentRecords.map((r) => r.eventId));
 
     const absentRecords: AttendanceRecord[] = [];
+    let eligibleEventHoursSum = 0;
     eventsSnap.docs.forEach((doc) => {
       const evt = doc.data() as NssEvent;
       const eventId = doc.id;
@@ -81,6 +82,7 @@ export const handler: Handler = async (event) => {
       if (!isPublishedOrCompleted || evt.eligibleForAttendance === false) {
         return;
       }
+      eligibleEventHoursSum += Number(evt.creditHours) || 0;
       if (attendedEventIds.has(eventId)) {
         return;
       }
@@ -108,6 +110,10 @@ export const handler: Handler = async (event) => {
       Math.round(
         presentRecords.reduce((s, r) => s + (Number(r.creditHoursSnapshot) || 0), 0) * 100
       ) / 100;
+    const totalPossibleCreditHours = Math.max(
+      totalCreditHours,
+      Math.round(eligibleEventHoursSum * 100) / 100
+    );
 
     let combined: AttendanceRecord[] =
       statusParam === 'Present'
@@ -145,6 +151,7 @@ export const handler: Handler = async (event) => {
       presentCount,
       absentCount,
       totalCreditHours,
+      totalPossibleCreditHours,
       pageSize,
       nextCursor,
       hasMore,

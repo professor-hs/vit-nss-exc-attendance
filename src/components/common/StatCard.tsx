@@ -1,6 +1,8 @@
+import type React from 'react';
+
 interface StatCardProps {
   label: string;
-  value: string | number;
+  value: React.ReactNode;
   helperText?: string;
   accent?: 'default' | 'forest' | 'muted';
 }

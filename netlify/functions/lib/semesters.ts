@@ -68,12 +68,16 @@ export async function getSemesterById(semesterId: string): Promise<SemesterRecor
 export async function refreshSemesterEventCounts(
   semesterId: string,
   policy: AttendancePolicyConfig
-): Promise<{ eligibleEventCount: number; totalEventsCount: number }> {
+): Promise<{
+  eligibleEventCount: number;
+  totalEventsCount: number;
+  totalCreditHoursConducted: number;
+}> {
   const db = getAdminDb();
   const eventsSnap = await db
     .collection('events')
     .where('semesterId', '==', semesterId)
-    .select('status', 'eligibleForAttendance')
+    .select('status', 'eligibleForAttendance', 'creditHours')
     .get();
 
   const eligibleStatuses = new Set(
@@ -82,14 +86,18 @@ export async function refreshSemesterEventCounts(
 
   const totalEventsCount = eventsSnap.size;
   let eligibleEventCount = 0;
+  let totalCreditHoursConducted = 0;
 
   eventsSnap.docs.forEach((doc) => {
     const status = doc.get('status') as string;
     const eligibleFlag = doc.get('eligibleForAttendance') as boolean | undefined;
     if (eligibleStatuses.has(status as never) && eligibleFlag !== false) {
       eligibleEventCount += 1;
+      totalCreditHoursConducted += Number(doc.get('creditHours')) || 0;
     }
   });
+
+  totalCreditHoursConducted = Math.round(totalCreditHoursConducted * 100) / 100;
 
   await db
     .collection('semesters')
@@ -98,12 +106,13 @@ export async function refreshSemesterEventCounts(
       {
         totalEventsCount,
         eligibleEventCount,
+        totalCreditHoursConducted,
         updatedAt: new Date().toISOString(),
       },
       { merge: true }
     );
 
-  return { eligibleEventCount, totalEventsCount };
+  return { eligibleEventCount, totalEventsCount, totalCreditHoursConducted };
 }
 
 export async function upsertSemester(params: {

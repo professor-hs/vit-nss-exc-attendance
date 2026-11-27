@@ -154,6 +154,7 @@ export const api = {
       presentCount: number;
       absentCount: number;
       totalCreditHours: number;
+      totalPossibleCreditHours?: number;
       pageSize: number;
       nextCursor: string | null;
       hasMore: boolean;

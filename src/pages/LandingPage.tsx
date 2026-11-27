@@ -283,12 +283,16 @@ export function LandingPage() {
                 {/* 4 Metric Tiles */}
                 <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <div className="rounded-xl border border-line bg-canvas/60 p-4">
-                    <p className="text-xs text-subtle">Total EXC Credit Hours</p>
-                    <p className="mt-2 text-2xl font-semibold text-forest">9 hrs</p>
+                    <p className="text-xs text-subtle">EXC Credit Hours</p>
+                    <p className="mt-2 text-2xl font-semibold text-forest">
+                      9 <span className="text-base font-medium text-subtle">/ 12 hrs</span>
+                    </p>
                   </div>
                   <div className="rounded-xl border border-line bg-canvas/60 p-4">
                     <p className="text-xs text-subtle">Events Attended</p>
-                    <p className="mt-2 text-2xl font-semibold text-forest">3</p>
+                    <p className="mt-2 text-2xl font-semibold text-forest">
+                      3 <span className="text-base font-medium text-subtle">/ 4</span>
+                    </p>
                   </div>
                   <div className="rounded-xl border border-line bg-canvas/60 p-4">
                     <p className="text-xs text-subtle">Published Events</p>
@@ -303,9 +307,9 @@ export function LandingPage() {
                 {/* Credit Hours Summary */}
                 <div className="rounded-xl border border-line bg-canvas/50 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-ink">Total EXC Credit Hours Earned</span>
+                    <span className="font-medium text-ink">EXC Credit Hours Earned / Total</span>
                     <span className="font-semibold text-forest">
-                      9 hrs summed across 3 attended events (3 + 2 + 4 hrs)
+                      9 / 12 hrs across 3 of 4 published events
                     </span>
                   </div>
                 </div>

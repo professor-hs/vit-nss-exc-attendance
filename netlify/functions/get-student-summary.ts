@@ -57,8 +57,33 @@ export const handler: Handler = async (event) => {
       targetEmail = authCtx.email;
     }
 
-    // Fetch single roster doc (O(1)) so assigned NSS Faculty name is always live & authoritative
-    const rosterSnap = await getAdminDb().collection('studentRoster').doc(targetRegNo).get();
+    // Fetch single roster doc (O(1)) + semester eligible events in parallel so faculty name
+    // and total conducted credit hours are always live and exact
+    const db = getAdminDb();
+    const [rosterSnap, eventsSnap] = await Promise.all([
+      db.collection('studentRoster').doc(targetRegNo).get(),
+      db
+        .collection('events')
+        .where('semesterId', '==', semesterId)
+        .select('status', 'eligibleForAttendance', 'creditHours')
+        .get(),
+    ]);
+
+    const eligibleStatuses = new Set(
+      policy.eligibleStatuses.length > 0 ? policy.eligibleStatuses : ['Published', 'Completed']
+    );
+    let totalCreditHoursConducted = 0;
+    let liveEligibleEventCount = 0;
+    eventsSnap.docs.forEach((doc) => {
+      const status = doc.get('status') as string;
+      const eligibleFlag = doc.get('eligibleForAttendance') as boolean | undefined;
+      if (eligibleStatuses.has(status as never) && eligibleFlag !== false) {
+        liveEligibleEventCount += 1;
+        totalCreditHoursConducted += Number(doc.get('creditHours')) || 0;
+      }
+    });
+    totalCreditHoursConducted = Math.round(totalCreditHoursConducted * 100) / 100;
+
     const rosterData = rosterSnap.exists ? (rosterSnap.data() as StudentRosterEntry) : undefined;
     if (authCtx.isAdmin && requestedRegNo) {
       targetEmail = rosterData?.email ?? '';
@@ -110,9 +135,10 @@ export const handler: Handler = async (event) => {
       facultyName: rosterFacultyName || summaryDoc.facultyName || '',
       semesterId: summaryDoc.semesterId,
       semester: summaryDoc.semesterName,
-      totalEventsConducted: summaryDoc.eligibleEventCount,
+      totalEventsConducted: Math.max(liveEligibleEventCount, summaryDoc.eligibleEventCount),
       eventsAttended: summaryDoc.eventsAttended,
       totalCreditHoursEarned: summaryDoc.totalCreditHours,
+      totalCreditHoursConducted: Math.max(totalCreditHoursConducted, summaryDoc.totalCreditHours),
       attendancePercentage: computed.attendancePercentage,
       numerator: computed.numerator,
       denominator: computed.denominator,

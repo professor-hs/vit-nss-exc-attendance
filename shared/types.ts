@@ -21,6 +21,7 @@ export interface SemesterRecord {
   facultyCount?: number;
   eligibleEventCount: number;
   totalEventsCount: number;
+  totalCreditHoursConducted?: number;
   createdAt: string;
   updatedAt?: string;
   createdBy?: string;
@@ -300,6 +301,7 @@ export interface StudentAttendanceSummary {
   totalEventsConducted: number;
   eventsAttended: number;
   totalCreditHoursEarned: number;
+  totalCreditHoursConducted: number;
   attendancePercentage: number;
   numerator: number;
   denominator: number;

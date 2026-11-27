@@ -40,6 +40,7 @@ export function StudentDashboardPage() {
   const [totalRecords, setTotalRecords] = useState(0);
   const [presentCount, setPresentCount] = useState(0);
   const [absentCount, setAbsentCount] = useState(0);
+  const [totalPossibleHours, setTotalPossibleHours] = useState(0);
 
   const [loadingSummary, setLoadingSummary] = useState(true);
   const [loadingTable, setLoadingTable] = useState(true);
@@ -88,6 +89,7 @@ export function StudentDashboardPage() {
       setTotalRecords(res.totalRecords);
       setPresentCount(res.presentCount ?? 0);
       setAbsentCount(res.absentCount ?? 0);
+      setTotalPossibleHours(res.totalPossibleCreditHours ?? 0);
       setNextCursor(res.nextCursor);
       setHasMore(res.hasMore);
     } catch (err) {
@@ -110,6 +112,12 @@ export function StudentDashboardPage() {
     selectedSemesterObj?.semesterName ?? summary?.semester ?? policy.activeSemester;
   const displayFacultyName = summary?.facultyName || profile?.facultyName || '';
   const visibleRecords = records;
+  const earnedCreditHours = summary?.totalCreditHoursEarned ?? 0;
+  const totalCreditHoursConducted = Math.max(
+    summary?.totalCreditHoursConducted ?? 0,
+    totalPossibleHours,
+    earnedCreditHours
+  );
 
   return (
     <StudentLayout>
@@ -264,14 +272,28 @@ export function StudentDashboardPage() {
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <StatCard
-                label="Total EXC Credit Hours"
-                value={`${formatCreditHours(summary?.totalCreditHoursEarned ?? 0)} hrs`}
-                helperText="Total EXC credit hours summed from attended events"
+                label="EXC Credit Hours"
+                value={
+                  <>
+                    {formatCreditHours(earnedCreditHours)}{' '}
+                    <span className="text-lg font-medium text-subtle">
+                      / {formatCreditHours(totalCreditHoursConducted)} hrs
+                    </span>
+                  </>
+                }
+                helperText="Earned credit hours out of total semester credit hours"
                 accent="forest"
               />
               <StatCard
                 label="Events Attended"
-                value={summary?.eventsAttended ?? 0}
+                value={
+                  <>
+                    {summary?.eventsAttended ?? 0}{' '}
+                    <span className="text-lg font-medium text-subtle">
+                      / {summary?.totalEventsConducted ?? 0}
+                    </span>
+                  </>
+                }
                 helperText={
                   absentCount > 0
                     ? `${presentCount} Present · ${absentCount} Absent`
@@ -309,17 +331,17 @@ export function StudentDashboardPage() {
               <div>
                 <h2 className="text-sm font-semibold text-ink">EXC Credit Hours Summary</h2>
                 <p className="mt-0.5 text-xs text-subtle">
-                  Total credit hours are calculated directly by summing the EXC credit hours of all
-                  NSS events you attended in {displaySemesterName}.
+                  Earned EXC credit hours divided by total published event credit hours in{' '}
+                  {displaySemesterName}.
                 </p>
               </div>
               <div className="text-left sm:text-right">
                 <span className="text-xl font-semibold text-forest">
-                  {formatCreditHours(summary.totalCreditHoursEarned)} hrs
+                  {formatCreditHours(earnedCreditHours)} /{' '}
+                  {formatCreditHours(totalCreditHoursConducted)} hrs
                 </span>
                 <span className="ml-2 text-xs text-subtle">
-                  across {summary.eventsAttended}{' '}
-                  {summary.eventsAttended === 1 ? 'event' : 'events'}
+                  ({summary.eventsAttended} / {summary.totalEventsConducted} events attended)
                 </span>
               </div>
             </div>
@@ -489,8 +511,8 @@ export function StudentDashboardPage() {
                           }
                         >
                           {isAbsent
-                            ? '0 EXC hrs'
-                            : `${formatCreditHours(record.creditHoursSnapshot)} EXC hrs`}
+                            ? `0 / ${formatCreditHours(record.eventCreditHours ?? 0)} hrs`
+                            : `${formatCreditHours(record.creditHoursSnapshot)} / ${formatCreditHours(record.creditHoursSnapshot)} hrs`}
                         </span>
                       </div>
                     </div>
@@ -543,7 +565,9 @@ export function StudentDashboardPage() {
                               isAbsent ? 'font-medium text-subtle' : 'font-semibold text-ink'
                             }`}
                           >
-                            {isAbsent ? '0' : formatCreditHours(record.creditHoursSnapshot)}
+                            {isAbsent
+                              ? `0 / ${formatCreditHours(record.eventCreditHours ?? 0)}`
+                              : `${formatCreditHours(record.creditHoursSnapshot)} / ${formatCreditHours(record.creditHoursSnapshot)}`}
                           </td>
                           <td className="whitespace-nowrap px-6 py-3.5 text-right">
                             <AttendanceStatusBadge status={record.attendanceStatus} />
@@ -555,10 +579,11 @@ export function StudentDashboardPage() {
                   <tfoot className="border-t border-line bg-canvas/80 text-xs font-semibold text-ink">
                     <tr>
                       <td colSpan={5} className="px-6 py-3.5 text-right">
-                        Total Earned EXC Credit Hours ({displaySemesterName})
+                        Earned / Total EXC Credit Hours ({displaySemesterName})
                       </td>
                       <td className="whitespace-nowrap px-6 py-3.5 text-right text-forest">
-                        {formatCreditHours(summary?.totalCreditHoursEarned ?? 0)} hrs
+                        {formatCreditHours(earnedCreditHours)} /{' '}
+                        {formatCreditHours(totalCreditHoursConducted)} hrs
                       </td>
                       <td className="px-6 py-3.5" />
                     </tr>
