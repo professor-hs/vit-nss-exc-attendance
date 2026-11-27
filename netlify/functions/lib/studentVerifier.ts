@@ -60,7 +60,7 @@ export class FirestoreRosterVerifier implements StudentIdentityVerifier {
         registrationNumber: regNo,
         reason: 'NOT_FOUND_IN_ROSTER',
         message:
-          'This registration number was not found in the authorized NSS student roster. Please contact your NSS coordinator.',
+          'This registration number was not found in NSS EXC student database. Please contact your NSS Student coordinator.',
       };
     }
 

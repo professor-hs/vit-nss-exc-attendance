@@ -85,7 +85,7 @@ export const handler: Handler = async (event) => {
       if (!rosterSnap.exists) {
         throw new HttpError(
           403,
-          'Registration number not found in authorized roster.',
+          'This registration number was not found in NSS EXC student database. Please contact your NSS Student coordinator.',
           'NOT_FOUND_IN_ROSTER'
         );
       }
