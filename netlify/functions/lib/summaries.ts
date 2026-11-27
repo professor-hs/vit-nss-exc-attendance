@@ -30,6 +30,9 @@ export async function getOrMaterializeStudentSummary(params: {
   policy: AttendancePolicyConfig;
   isVerified?: boolean;
   linkedUid?: string | null;
+  studentName?: string;
+  facultyId?: string;
+  facultyName?: string;
 }): Promise<StudentSummaryDoc> {
   const db = getAdminDb();
   const regNo = normalizeRegistrationNumber(params.registrationNumber);
@@ -54,12 +57,21 @@ export async function getOrMaterializeStudentSummary(params: {
       policy: params.policy,
     });
 
+    const nextFacultyId = params.facultyId ?? existing.facultyId ?? '';
+    const nextFacultyName = params.facultyName ?? existing.facultyName ?? '';
+    const nextStudentName = params.studentName ?? existing.studentName ?? '';
+
     if (
       existing.eligibleEventCount !== eligibleEventCount ||
-      existing.attendancePercentage !== recomputed.attendancePercentage
+      existing.attendancePercentage !== recomputed.attendancePercentage ||
+      (params.facultyId !== undefined && existing.facultyId !== nextFacultyId) ||
+      (params.facultyName !== undefined && existing.facultyName !== nextFacultyName)
     ) {
       const refreshed: StudentSummaryDoc = {
         ...existing,
+        studentName: nextStudentName,
+        facultyId: nextFacultyId,
+        facultyName: nextFacultyName,
         eligibleEventCount,
         attendancePercentage: recomputed.attendancePercentage,
         lastUpdated: new Date().toISOString(),
@@ -101,7 +113,10 @@ export async function getOrMaterializeStudentSummary(params: {
   const summary: StudentSummaryDoc = {
     summaryId,
     registrationNumber: regNo,
+    studentName: params.studentName || '',
     email: params.email,
+    facultyId: params.facultyId || '',
+    facultyName: params.facultyName || '',
     semesterId,
     semesterName,
     isActive: true,
@@ -188,6 +203,8 @@ export async function ensureSummaryDocsForRosterBatch(params: {
     registrationNumber: string;
     studentName?: string;
     email: string;
+    facultyId?: string;
+    facultyName?: string;
     department?: string;
     academicYear?: string;
     isVerified: boolean;
@@ -217,6 +234,8 @@ export async function ensureSummaryDocsForRosterBatch(params: {
         batch.update(refs[idx], {
           email: item.email,
           ...(item.studentName ? { studentName: item.studentName } : {}),
+          ...(item.facultyId !== undefined ? { facultyId: item.facultyId } : {}),
+          ...(item.facultyName !== undefined ? { facultyName: item.facultyName } : {}),
           ...(item.department ? { department: item.department } : {}),
           ...(item.academicYear ? { academicYear: item.academicYear } : {}),
           isActive: true,
@@ -230,6 +249,8 @@ export async function ensureSummaryDocsForRosterBatch(params: {
           registrationNumber: item.registrationNumber,
           studentName: item.studentName || '',
           email: item.email,
+          facultyId: item.facultyId || '',
+          facultyName: item.facultyName || '',
           department: item.department || '',
           academicYear: item.academicYear || '',
           semesterId: params.semesterId,

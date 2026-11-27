@@ -94,6 +94,32 @@
       ]
     },
     {
+      "collectionGroup": "studentSummaries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "semesterId", "order": "ASCENDING" },
+        { "fieldPath": "facultyId", "order": "ASCENDING" },
+        { "fieldPath": "attendancePercentage", "order": "DESCENDING" },
+        { "fieldPath": "registrationNumber", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "studentRoster",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "facultyId", "order": "ASCENDING" },
+        { "fieldPath": "registrationNumber", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "studentRoster",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "facultyId", "order": "ASCENDING" },
+        { "fieldPath": "email", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "attendanceUploads",
       "queryScope": "COLLECTION",
       "fields": [

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { hasAdminPermission } from '@shared/roles';
-import type { AdminStudentRecord, AttendanceRecord } from '@shared/types';
+import type { AdminStudentRecord, AttendanceRecord, FacultyRecord } from '@shared/types';
 import { AlertBanner } from '@/components/common/AlertBanner';
 import { LoadingScreen } from '@/components/common/LoadingScreen';
 import { Modal } from '@/components/common/Modal';
@@ -11,29 +11,39 @@ import { formatCreditHours, formatEventDate } from '@/lib/format';
 
 interface StudentDetailModalProps {
   student: AdminStudentRecord | null;
+  faculties?: FacultyRecord[];
   onClose: () => void;
   onUnlinked: () => void;
+  onUpdated?: () => void;
+  onRequestRemove?: (registrationNumber: string) => void;
 }
 
 export function StudentDetailModal({
   student,
+  faculties = [],
   onClose,
   onUnlinked,
+  onUpdated,
+  onRequestRemove,
 }: StudentDetailModalProps) {
   const { adminRole } = useAuth();
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
+  const [savingFaculty, setSavingFaculty] = useState(false);
+  const [selectedFacultyId, setSelectedFacultyId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const canUnlink = hasAdminPermission(adminRole, 'unlink_student');
+  const canManageRoster = hasAdminPermission(adminRole, 'import_roster');
 
   useEffect(() => {
     if (!student) return;
     setLoading(true);
     setError(null);
     setSuccessMsg(null);
+    setSelectedFacultyId(student.facultyId || '');
 
     api
       .getStudentAttendance({
@@ -70,6 +80,22 @@ export function StudentDetailModal({
     }
   };
 
+  const handleFacultyChange = async (newFacultyId: string) => {
+    if (!student) return;
+    setSelectedFacultyId(newFacultyId);
+    setSavingFaculty(true);
+    setError(null);
+    try {
+      const res = await api.updateStudentFaculty(student.registrationNumber, newFacultyId);
+      setSuccessMsg(res.message);
+      onUpdated?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update faculty assignment.');
+    } finally {
+      setSavingFaculty(false);
+    }
+  };
+
   return (
     <Modal
       open={Boolean(student)}
@@ -81,7 +107,9 @@ export function StudentDetailModal({
       }
       subtitle={
         student
-          ? [student.email, student.department, student.academicYear].filter(Boolean).join(' · ')
+          ? [student.email, student.facultyName, student.department, student.academicYear]
+              .filter(Boolean)
+              .join(' · ')
           : undefined
       }
       size="lg"
@@ -115,6 +143,38 @@ export function StudentDetailModal({
             </div>
           </div>
 
+          {/* Assigned NSS Faculty Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas/60 px-4 py-3 text-xs">
+            <div>
+              <span className="text-subtle">Assigned NSS Faculty: </span>
+              <span className="font-semibold text-forest-dark">
+                {student.facultyName || 'Unassigned'}
+              </span>
+            </div>
+            {canManageRoster && faculties.length > 0 && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="modalFacultySelect" className="text-subtle">
+                  Change:
+                </label>
+                <select
+                  id="modalFacultySelect"
+                  value={selectedFacultyId}
+                  disabled={savingFaculty}
+                  onChange={(e) => void handleFacultyChange(e.target.value)}
+                  className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink focus:border-forest focus:outline-none disabled:opacity-50"
+                >
+                  <option value="">Unassigned</option>
+                  {faculties.map((fac) => (
+                    <option key={fac.facultyId} value={fac.facultyId}>
+                      {fac.facultyName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {/* Identity Status & Admin Actions */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line px-4 py-3 text-xs">
             <div>
               <span className="text-subtle">Identity Link Status: </span>
@@ -126,16 +186,31 @@ export function StudentDetailModal({
                 <span className="font-medium text-warning">Pending First Student Sign-In</span>
               )}
             </div>
-            {student.isVerified && canUnlink && (
-              <button
-                type="button"
-                onClick={() => void handleUnlink()}
-                disabled={unlinking}
-                className="rounded-md border border-warning-border bg-warning-bg px-2.5 py-1 text-xs font-medium text-warning hover:opacity-90 disabled:opacity-50"
-              >
-                {unlinking ? 'Unlinking…' : 'Unlink Account'}
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {student.isVerified && canUnlink && (
+                <button
+                  type="button"
+                  onClick={() => void handleUnlink()}
+                  disabled={unlinking}
+                  className="rounded-md border border-warning-border bg-warning-bg px-2.5 py-1 text-xs font-medium text-warning hover:opacity-90 disabled:opacity-50"
+                >
+                  {unlinking ? 'Unlinking…' : 'Unlink Account'}
+                </button>
+              )}
+              {canManageRoster && onRequestRemove && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const regNo = student.registrationNumber;
+                    onClose();
+                    onRequestRemove(regNo);
+                  }}
+                  className="rounded-md border border-danger-border bg-danger-bg px-2.5 py-1 text-xs font-medium text-danger hover:opacity-90"
+                >
+                  Remove Student
+                </button>
+              )}
+            </div>
           </div>
 
           <div>

@@ -1,5 +1,7 @@
 import type { Handler } from '@netlify/functions';
+import { FieldValue } from 'firebase-admin/firestore';
 import type {
+  AttendanceRecord,
   AuditLogEntry,
   RosterImportPreview,
   RosterImportResult,
@@ -16,6 +18,7 @@ import {
 import { recordAuditLog } from './lib/audit';
 import { authenticateRequest } from './lib/authMiddleware';
 import { decodeCursor, encodeCursor } from './lib/cursor';
+import { getFacultyById, getFacultyLookup, listFacultiesWithCounts } from './lib/faculties';
 import { getAdminDb } from './lib/firebaseAdmin';
 import {
   handleError,
@@ -37,13 +40,18 @@ interface RosterEntryInput {
   registrationNumber?: string;
   studentName?: string;
   email?: string;
+  facultyId?: string;
+  facultyName?: string;
   department?: string;
   academicYear?: string;
 }
 
 interface RosterPostRequest {
-  action?: 'import' | 'unlink';
+  action?: 'import' | 'unlink' | 'remove' | 'update_faculty';
   registrationNumber?: string;
+  registrationNumbers?: string[];
+  removeAttendance?: boolean;
+  facultyId?: string;
   entries?: RosterEntryInput[];
   dryRun?: boolean;
   allowOverwriteLinked?: boolean;
@@ -61,9 +69,10 @@ export const handler: Handler = async (event) => {
     });
     const db = getAdminDb();
 
-    // Cursor-paginated Roster listing (pageSize 25–50) + `.count()` total
+    // Cursor-paginated Roster listing (pageSize 25–50) + `.count()` total + optional facultyId filter
     if (event.httpMethod === 'GET') {
       const search = (event.queryStringParameters?.search ?? '').trim();
+      const facultyId = (event.queryStringParameters?.facultyId ?? '').trim().toLowerCase();
       const pageSize = Math.min(
         50,
         Math.max(10, Number(event.queryStringParameters?.pageSize ?? '25') || 25)
@@ -71,6 +80,10 @@ export const handler: Handler = async (event) => {
       const cursorValues = decodeCursor(event.queryStringParameters?.cursor);
 
       let rosterQuery: FirebaseFirestore.Query = db.collection('studentRoster');
+      if (facultyId && facultyId !== 'all') {
+        rosterQuery = rosterQuery.where('facultyId', '==', facultyId);
+      }
+
       const isEmailSearch = search.includes('@');
 
       if (search) {
@@ -91,7 +104,7 @@ export const handler: Handler = async (event) => {
         rosterQuery = rosterQuery.orderBy('registrationNumber', 'asc');
       }
 
-      const [countSnap, historySnap] = await Promise.all([
+      const [countSnap, historySnap, faculties] = await Promise.all([
         rosterQuery.count().get(),
         db
           .collection('auditLogs')
@@ -99,6 +112,7 @@ export const handler: Handler = async (event) => {
           .orderBy('timestamp', 'desc')
           .limit(15)
           .get(),
+        listFacultiesWithCounts(),
       ]);
 
       if (cursorValues && cursorValues.length === 1) {
@@ -127,6 +141,7 @@ export const handler: Handler = async (event) => {
 
       return jsonResponse(200, {
         roster,
+        faculties,
         totalCount: countSnap.data().count,
         pageSize,
         nextCursor,
@@ -137,7 +152,9 @@ export const handler: Handler = async (event) => {
 
     const body = parseJsonBody<RosterPostRequest>(event);
 
-    // Admin-controlled identity unlink workflow
+    // -------------------------------------------------------------------------
+    // Action 1: Admin-controlled identity unlink workflow
+    // -------------------------------------------------------------------------
     if (body.action === 'unlink') {
       const regNo = normalizeRegistrationNumber(body.registrationNumber ?? '');
       if (!regNo) {
@@ -193,10 +210,257 @@ export const handler: Handler = async (event) => {
       });
     }
 
-    // Bulk CSV / Manual Roster Import workflow (scalable up to 15,000 entries)
+    // -------------------------------------------------------------------------
+    // Action 2: Reassign a student to another NSS Faculty
+    // -------------------------------------------------------------------------
+    if (body.action === 'update_faculty') {
+      const regNo = normalizeRegistrationNumber(body.registrationNumber ?? '');
+      if (!regNo) {
+        throw new HttpError(400, 'Registration number is required.', 'MISSING_REG_NO');
+      }
+
+      const facultyId = (body.facultyId ?? '').trim().toLowerCase();
+      let facultyName = '';
+      if (facultyId) {
+        const fac = await getFacultyById(facultyId);
+        if (!fac) {
+          throw new HttpError(404, 'Selected NSS faculty was not found.', 'FACULTY_NOT_FOUND');
+        }
+        facultyName = fac.facultyName;
+      }
+
+      const rosterRef = db.collection('studentRoster').doc(regNo);
+      const rosterSnap = await rosterRef.get();
+      if (!rosterSnap.exists) {
+        throw new HttpError(404, 'Student not found in roster.', 'NOT_FOUND');
+      }
+
+      const existing = rosterSnap.data() as StudentRosterEntry;
+      const now = new Date().toISOString();
+
+      await rosterRef.set(
+        {
+          facultyId: facultyId || '',
+          facultyName,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+
+      if (existing.linkedUid) {
+        await db
+          .collection('users')
+          .doc(existing.linkedUid)
+          .set(
+            {
+              facultyId: facultyId || null,
+              facultyName,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+      }
+
+      const summariesSnap = await db
+        .collection('studentSummaries')
+        .where('registrationNumber', '==', regNo)
+        .get();
+      for (const chunk of chunkArray(summariesSnap.docs, BATCH_LIMIT)) {
+        const batch = db.batch();
+        chunk.forEach((doc) => {
+          batch.update(doc.ref, {
+            facultyId: facultyId || '',
+            facultyName,
+            lastUpdated: now,
+          });
+        });
+        await batch.commit();
+      }
+
+      await recordAuditLog({
+        action: 'FACULTY_UPDATED',
+        performedBy: authCtx.uid,
+        performedByEmail: authCtx.email,
+        description: `Assigned student ${regNo} to NSS Faculty: ${facultyName || 'Unassigned'}.`,
+        affectedRecords: 1,
+      });
+
+      return jsonResponse(200, {
+        updated: true,
+        registrationNumber: regNo,
+        facultyId,
+        facultyName,
+        message: `Updated faculty assignment for ${regNo} to ${facultyName || 'Unassigned'}.`,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Action 3: Remove one or multiple students from the NSS roster
+    // -------------------------------------------------------------------------
+    if (body.action === 'remove') {
+      const rawList = [
+        ...(body.registrationNumber ? [body.registrationNumber] : []),
+        ...(Array.isArray(body.registrationNumbers) ? body.registrationNumbers : []),
+      ];
+      const regNos = Array.from(
+        new Set(rawList.map((r) => normalizeRegistrationNumber(String(r ?? ''))).filter(Boolean))
+      );
+
+      if (regNos.length === 0) {
+        throw new HttpError(
+          400,
+          'At least one registration number is required to remove.',
+          'MISSING_REG_NO'
+        );
+      }
+      if (regNos.length > 500) {
+        throw new HttpError(
+          400,
+          'You can remove up to 500 students in a single operation.',
+          'TOO_MANY_REMOVALS'
+        );
+      }
+
+      const removeAttendance = body.removeAttendance === true;
+      const existingMap = await fetchDocsInChunks<StudentRosterEntry>('studentRoster', regNos);
+      const foundRegNos = regNos.filter((r) => existingMap.has(r));
+
+      if (foundRegNos.length === 0) {
+        throw new HttpError(404, 'No matching students were found in the roster.', 'NOT_FOUND');
+      }
+
+      const now = new Date().toISOString();
+      const linkedUids: string[] = [];
+      foundRegNos.forEach((regNo) => {
+        const entry = existingMap.get(regNo);
+        if (entry?.linkedUid) linkedUids.push(entry.linkedUid);
+      });
+
+      // 1. Delete studentRoster documents & unlink associated user accounts
+      for (const chunk of chunkArray(foundRegNos, Math.floor(BATCH_LIMIT / 2))) {
+        const batch = db.batch();
+        for (const regNo of chunk) {
+          batch.delete(db.collection('studentRoster').doc(regNo));
+          const linkedUid = existingMap.get(regNo)?.linkedUid;
+          if (linkedUid) {
+            batch.set(
+              db.collection('users').doc(linkedUid),
+              {
+                registrationNumber: null,
+                facultyId: null,
+                facultyName: '',
+                isVerified: false,
+                updatedAt: now,
+              },
+              { merge: true }
+            );
+          }
+        }
+        await batch.commit();
+      }
+
+      // 2. Delete all materialized studentSummaries for removed students
+      let removedSummaries = 0;
+      for (const regNoChunk of chunkArray(foundRegNos, 30)) {
+        const sumSnap = await db
+          .collection('studentSummaries')
+          .where('registrationNumber', 'in', regNoChunk)
+          .get();
+        for (const docChunk of chunkArray(sumSnap.docs, BATCH_LIMIT)) {
+          const batch = db.batch();
+          docChunk.forEach((doc) => {
+            batch.delete(doc.ref);
+            removedSummaries += 1;
+          });
+          await batch.commit();
+        }
+      }
+
+      // 3. Optionally delete historical attendance entries and decrement event counters
+      let removedAttendanceCount = 0;
+      if (removeAttendance) {
+        const eventAdjustments = new Map<string, { count: number; hours: number }>();
+
+        for (const regNoChunk of chunkArray(foundRegNos, 30)) {
+          const attSnap = await db
+            .collection('attendance')
+            .where('registrationNumber', 'in', regNoChunk)
+            .get();
+
+          for (const docChunk of chunkArray(attSnap.docs, BATCH_LIMIT)) {
+            const batch = db.batch();
+            docChunk.forEach((doc) => {
+              const rec = doc.data() as AttendanceRecord;
+              const prev = eventAdjustments.get(rec.eventId) ?? { count: 0, hours: 0 };
+              prev.count += 1;
+              prev.hours += Number(rec.creditHoursSnapshot) || 0;
+              eventAdjustments.set(rec.eventId, prev);
+              batch.delete(doc.ref);
+              removedAttendanceCount += 1;
+            });
+            await batch.commit();
+          }
+        }
+
+        if (eventAdjustments.size > 0) {
+          for (const entriesChunk of chunkArray(Array.from(eventAdjustments.entries()), BATCH_LIMIT)) {
+            const batch = db.batch();
+            for (const [eventId, delta] of entriesChunk) {
+              batch.set(
+                db.collection('events').doc(eventId),
+                {
+                  attendanceCount: FieldValue.increment(-delta.count),
+                  totalHoursDistributed: FieldValue.increment(-Math.round(delta.hours * 100) / 100),
+                  updatedAt: now,
+                },
+                { merge: true }
+              );
+            }
+            await batch.commit();
+          }
+        }
+      }
+
+      const policy = await getAttendancePolicy();
+      await Promise.all([
+        invalidateDashboardCache(policy.activeSemesterId),
+        recordAuditLog({
+          action: 'STUDENT_REMOVED',
+          performedBy: authCtx.uid,
+          performedByEmail: authCtx.email,
+          semesterId: policy.activeSemesterId,
+          description: `Removed ${foundRegNos.length} ${
+            foundRegNos.length === 1 ? `student (${foundRegNos[0]})` : 'students'
+          } from roster${
+            removeAttendance ? ` along with ${removedAttendanceCount} attendance entries` : ''
+          }.`,
+          affectedRecords: foundRegNos.length,
+        }),
+      ]);
+
+      return jsonResponse(200, {
+        removed: true,
+        removedCount: foundRegNos.length,
+        removedSummaries,
+        removedAttendanceCount,
+        unlinkedAccounts: linkedUids.length,
+        registrationNumbers: foundRegNos,
+        message:
+          foundRegNos.length === 1
+            ? `Removed student ${foundRegNos[0]} from the NSS roster.`
+            : `Removed ${foundRegNos.length} students from the NSS roster.`,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Action 4: Bulk CSV / Single Student Add & Roster Import (up to 15,000 rows)
+    // Supports assigning the entire uploaded dataset to one of the 8 faculties
+    // OR reading per-row `faculty_id` / `faculty_name` columns.
+    // -------------------------------------------------------------------------
     const rawEntries = Array.isArray(body.entries) ? body.entries : [];
     const dryRun = body.dryRun === true;
     const allowOverwriteLinked = body.allowOverwriteLinked === true;
+    const defaultFacultyIdParam = (body.facultyId ?? '').trim().toLowerCase();
 
     if (rawEntries.length === 0) {
       throw new HttpError(400, 'No student roster entries were provided.', 'EMPTY_ROSTER');
@@ -210,6 +474,15 @@ export const handler: Handler = async (event) => {
       );
     }
 
+    const facultyLookup = await getFacultyLookup();
+    const defaultFaculty = defaultFacultyIdParam
+      ? facultyLookup.byId.get(defaultFacultyIdParam) ?? null
+      : null;
+
+    if (defaultFacultyIdParam && !defaultFaculty) {
+      throw new HttpError(400, 'Selected NSS faculty was not found.', 'FACULTY_NOT_FOUND');
+    }
+
     // Pre-validate formats & deduplicate inside upload first
     const seenRegNos = new Set<string>();
     const seenEmails = new Set<string>();
@@ -219,6 +492,8 @@ export const handler: Handler = async (event) => {
       registrationNumber: string;
       studentName: string;
       email: string;
+      facultyId: string;
+      facultyName: string;
       department: string;
       academicYear: string;
     }> = [];
@@ -230,6 +505,17 @@ export const handler: Handler = async (event) => {
       const email = normalizeEmail(String(row.email ?? ''));
       const department = String(row.department ?? '').trim();
       const academicYear = String(row.academicYear ?? '').trim();
+
+      // Resolve row-level faculty or fall back to selected dataset faculty
+      const rowFacIdRaw = String(row.facultyId ?? '').trim().toLowerCase();
+      const rowFacNameRaw = String(row.facultyName ?? '').trim();
+      const matchedFac =
+        (rowFacIdRaw ? facultyLookup.byId.get(rowFacIdRaw) : undefined) ??
+        (rowFacNameRaw ? facultyLookup.byNameLower.get(rowFacNameRaw.toLowerCase()) : undefined) ??
+        defaultFaculty;
+
+      const resolvedFacultyId = matchedFac?.facultyId ?? '';
+      const resolvedFacultyName = matchedFac?.facultyName ?? rowFacNameRaw;
 
       if (!isValidVitRegistrationNumber(regNo)) {
         rejected.push({
@@ -282,6 +568,8 @@ export const handler: Handler = async (event) => {
         registrationNumber: regNo,
         studentName,
         email,
+        facultyId: resolvedFacultyId,
+        facultyName: resolvedFacultyName,
         department,
         academicYear,
       });
@@ -307,6 +595,8 @@ export const handler: Handler = async (event) => {
       registrationNumber: string;
       studentName: string;
       email: string;
+      facultyId: string;
+      facultyName: string;
       department: string;
       academicYear: string;
       action: 'create' | 'update';
@@ -349,6 +639,8 @@ export const handler: Handler = async (event) => {
           registrationNumber: item.registrationNumber,
           studentName: item.studentName || existingEntry.studentName || '',
           email: item.email,
+          facultyId: item.facultyId || existingEntry.facultyId || '',
+          facultyName: item.facultyName || existingEntry.facultyName || '',
           department: item.department || existingEntry.department || '',
           academicYear: item.academicYear || existingEntry.academicYear || '',
           action: 'update',
@@ -359,6 +651,8 @@ export const handler: Handler = async (event) => {
           registrationNumber: item.registrationNumber,
           studentName: item.studentName,
           email: item.email,
+          facultyId: item.facultyId,
+          facultyName: item.facultyName,
           department: item.department,
           academicYear: item.academicYear,
           action: 'create',
@@ -391,6 +685,8 @@ export const handler: Handler = async (event) => {
       registrationNumber: string;
       studentName?: string;
       email: string;
+      facultyId?: string;
+      facultyName?: string;
       department?: string;
       academicYear?: string;
       isVerified: boolean;
@@ -414,6 +710,8 @@ export const handler: Handler = async (event) => {
           registrationNumber: item.registrationNumber,
           studentName: item.studentName || existing?.studentName || '',
           email: item.email,
+          facultyId: item.facultyId || existing?.facultyId || '',
+          facultyName: item.facultyName || existing?.facultyName || '',
           department: item.department || existing?.department || '',
           academicYear: item.academicYear || existing?.academicYear || '',
           isActive: true,
@@ -430,7 +728,20 @@ export const handler: Handler = async (event) => {
             db.collection('users').doc(existing.linkedUid),
             {
               registrationNumber: null,
+              facultyId: null,
+              facultyName: '',
               isVerified: false,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        } else if (nextLinkedUid && docData.facultyName) {
+          batch.set(
+            db.collection('users').doc(nextLinkedUid),
+            {
+              facultyId: docData.facultyId || null,
+              facultyName: docData.facultyName,
+              ...(docData.studentName ? { displayName: docData.studentName } : {}),
               updatedAt: now,
             },
             { merge: true }
@@ -441,6 +752,8 @@ export const handler: Handler = async (event) => {
           registrationNumber: item.registrationNumber,
           studentName: docData.studentName,
           email: item.email,
+          facultyId: docData.facultyId,
+          facultyName: docData.facultyName,
           department: docData.department,
           academicYear: docData.academicYear,
           isVerified: Boolean(nextLinkedUid),
@@ -467,19 +780,20 @@ export const handler: Handler = async (event) => {
 
     await invalidateDashboardCache(policy.activeSemesterId);
 
+    const facultyContextLabel = defaultFaculty ? ` for ${defaultFaculty.facultyName}` : '';
     await recordAuditLog({
-      action: 'ROSTER_IMPORTED',
+      action: rawEntries.length === 1 && newCount === 1 ? 'STUDENT_ADDED' : 'ROSTER_IMPORTED',
       performedBy: authCtx.uid,
       performedByEmail: authCtx.email,
       semesterId: policy.activeSemesterId,
-      description: `Imported student roster: ${importedCount} applied (${newCount} new, ${updateCount} updated), ${rejected.length} rejected out of ${rawEntries.length} rows.`,
+      description: `Imported student roster${facultyContextLabel}: ${importedCount} applied (${newCount} new, ${updateCount} updated), ${rejected.length} rejected out of ${rawEntries.length} rows.`,
       affectedRecords: importedCount,
     });
 
     const result: RosterImportResult = {
       ...preview,
       importedCount,
-      message: `Student roster imported successfully. ${importedCount} ${importedCount === 1 ? 'record' : 'records'} saved.`,
+      message: `Saved ${importedCount} ${importedCount === 1 ? 'student' : 'students'}${facultyContextLabel}.`,
     };
 
     return jsonResponse(200, result);

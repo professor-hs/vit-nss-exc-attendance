@@ -1,6 +1,7 @@
 import type { Handler } from '@netlify/functions';
-import type { SessionResponse } from '../../shared/types';
+import type { SessionResponse, StudentRosterEntry } from '../../shared/types';
 import { authenticateRequest } from './lib/authMiddleware';
+import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, jsonResponse, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
 import { listSemesters } from './lib/semesters';
@@ -14,8 +15,26 @@ export const handler: Handler = async (event) => {
       listSemesters(),
     ]);
 
+    let userProfile = authCtx.userProfile;
+    if (userProfile.isVerified && userProfile.registrationNumber) {
+      const rosterSnap = await getAdminDb()
+        .collection('studentRoster')
+        .doc(userProfile.registrationNumber)
+        .get();
+      if (rosterSnap.exists) {
+        const roster = rosterSnap.data() as StudentRosterEntry;
+        userProfile = {
+          ...userProfile,
+          facultyId: roster.facultyId || userProfile.facultyId || null,
+          facultyName: roster.facultyName || userProfile.facultyName || '',
+          department: roster.department || userProfile.department,
+          academicYear: roster.academicYear || userProfile.academicYear,
+        };
+      }
+    }
+
     const response: SessionResponse = {
-      user: authCtx.userProfile,
+      user: userProfile,
       policy,
       semesters,
       isAdmin: authCtx.isAdmin,

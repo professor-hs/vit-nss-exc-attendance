@@ -6,6 +6,7 @@ import type {
   AttendanceUploadLog,
   AttendanceUploadPreview,
   AuditLogEntry,
+  FacultyRecord,
   NssEvent,
   PaginatedResponse,
   RosterImportPreview,
@@ -257,9 +258,31 @@ export const api = {
     refresh?: number;
   }) => requestJson<AdminDashboardData>('get-admin-dashboard', { query: params }),
 
+  // Faculties (8 NSS Faculty Units)
+  listFaculties: () => requestJson<{ faculties: FacultyRecord[] }>('manage-faculties'),
+
+  saveFaculty: (payload: {
+    facultyId?: string;
+    slotNumber?: number;
+    facultyName: string;
+    unitName?: string;
+    email?: string;
+    department?: string;
+  }) =>
+    requestJson<{
+      faculty: FacultyRecord;
+      faculties: FacultyRecord[];
+      syncedStudents: number;
+      message: string;
+    }>('manage-faculties', {
+      method: 'POST',
+      body: payload,
+    }),
+
   // Cursor-Paginated Admin Student Records
   getStudentRecords: (params?: {
     semesterId?: string;
+    facultyId?: string;
     search?: string;
     pctFilter?: string;
     pageSize?: number;
@@ -267,9 +290,15 @@ export const api = {
   }) => requestJson<PaginatedResponse<AdminStudentRecord>>('get-student-records', { query: params }),
 
   // Cursor-Paginated Student Roster Management
-  listRoster: (params?: { search?: string; pageSize?: number; cursor?: string }) =>
+  listRoster: (params?: {
+    search?: string;
+    facultyId?: string;
+    pageSize?: number;
+    cursor?: string;
+  }) =>
     requestJson<{
       roster: StudentRosterEntry[];
+      faculties: FacultyRecord[];
       totalCount: number;
       pageSize: number;
       nextCursor: string | null;
@@ -278,10 +307,13 @@ export const api = {
     }>('import-student-roster', { query: params }),
 
   previewRosterImport: (params: {
+    facultyId?: string;
     entries: Array<{
       registrationNumber: string;
       studentName?: string;
       email: string;
+      facultyId?: string;
+      facultyName?: string;
       department?: string;
       academicYear?: string;
     }>;
@@ -293,10 +325,13 @@ export const api = {
     }),
 
   commitRosterImport: (params: {
+    facultyId?: string;
     entries: Array<{
       registrationNumber: string;
       studentName?: string;
       email: string;
+      facultyId?: string;
+      facultyName?: string;
       department?: string;
       academicYear?: string;
     }>;
@@ -305,6 +340,36 @@ export const api = {
     requestJson<RosterImportResult>('import-student-roster', {
       method: 'POST',
       body: { action: 'import', ...params, dryRun: false },
+    }),
+
+  updateStudentFaculty: (registrationNumber: string, facultyId: string) =>
+    requestJson<{
+      updated: boolean;
+      registrationNumber: string;
+      facultyId: string;
+      facultyName: string;
+      message: string;
+    }>('import-student-roster', {
+      method: 'POST',
+      body: { action: 'update_faculty', registrationNumber, facultyId },
+    }),
+
+  removeStudents: (params: {
+    registrationNumber?: string;
+    registrationNumbers?: string[];
+    removeAttendance?: boolean;
+  }) =>
+    requestJson<{
+      removed: boolean;
+      removedCount: number;
+      removedSummaries: number;
+      removedAttendanceCount: number;
+      unlinkedAccounts: number;
+      registrationNumbers: string[];
+      message: string;
+    }>('import-student-roster', {
+      method: 'POST',
+      body: { action: 'remove', ...params },
     }),
 
   unlinkStudentAccount: (registrationNumber: string) =>
@@ -351,6 +416,7 @@ export const api = {
   downloadCsvExport: async (params: {
     type: 'complete' | 'event-wise' | 'student-wise' | 'credit-summary';
     semesterId?: string;
+    facultyId?: string;
     eventId?: string;
     dateFrom?: string;
     dateTo?: string;

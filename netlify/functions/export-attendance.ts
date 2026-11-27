@@ -36,6 +36,7 @@ export const handler: Handler = async (event) => {
       policy.activeSemesterId
     );
     const eventIdParam = event.queryStringParameters?.eventId?.trim() || '';
+    const facultyIdParam = (event.queryStringParameters?.facultyId ?? '').trim().toLowerCase();
     const dateFrom = event.queryStringParameters?.dateFrom?.trim() || '';
     const dateTo = event.queryStringParameters?.dateTo?.trim() || '';
 
@@ -136,16 +137,21 @@ export const handler: Handler = async (event) => {
         summaryByRegNo.set(s.registrationNumber, s);
       });
 
-      const rosterEntries: StudentRosterEntry[] = rosterSnap.docs.map((doc) => ({
+      let rosterEntries: StudentRosterEntry[] = rosterSnap.docs.map((doc) => ({
         ...(doc.data() as StudentRosterEntry),
         registrationNumber: doc.id,
       }));
+      if (facultyIdParam && facultyIdParam !== 'all') {
+        rosterEntries = rosterEntries.filter((stu) => stu.facultyId === facultyIdParam);
+      }
 
       if (type === 'student-wise') {
         const csv = buildCsvContent(
           [
             'S.No',
             'Registration Number',
+            'Student Name',
+            'NSS Faculty',
             'VIT Student Email',
             'Semester',
             'Account Verified',
@@ -159,6 +165,8 @@ export const handler: Handler = async (event) => {
             return [
               idx + 1,
               stu.registrationNumber,
+              stu.studentName || '',
+              stu.facultyName || '',
               stu.email,
               semesterDoc?.semesterName ?? targetSemesterId,
               stu.linkedUid ? 'Yes' : 'No',
@@ -176,6 +184,8 @@ export const handler: Handler = async (event) => {
         [
           'S.No',
           'Registration Number',
+          'Student Name',
+          'NSS Faculty',
           'VIT Student Email',
           'Semester',
           'Total EXC Credit Hours Earned',
@@ -188,6 +198,8 @@ export const handler: Handler = async (event) => {
           return [
             idx + 1,
             stu.registrationNumber,
+            stu.studentName || '',
+            stu.facultyName || '',
             stu.email,
             semesterDoc?.semesterName ?? targetSemesterId,
             sum?.totalCreditHours ?? 0,
@@ -210,12 +222,20 @@ export const handler: Handler = async (event) => {
 
     const [attSnap, rosterSnap] = await Promise.all([
       attQuery.get(),
-      db.collection('studentRoster').select('email').get(),
+      db.collection('studentRoster').select('email', 'studentName', 'facultyId', 'facultyName').get(),
     ]);
 
-    const emailByRegNo = new Map<string, string>();
+    const rosterMetaByRegNo = new Map<
+      string,
+      { email: string; studentName: string; facultyId: string; facultyName: string }
+    >();
     rosterSnap.docs.forEach((doc) => {
-      emailByRegNo.set(doc.id, (doc.get('email') as string | undefined) ?? '');
+      rosterMetaByRegNo.set(doc.id, {
+        email: (doc.get('email') as string | undefined) ?? '',
+        studentName: (doc.get('studentName') as string | undefined) ?? '',
+        facultyId: (doc.get('facultyId') as string | undefined) ?? '',
+        facultyName: (doc.get('facultyName') as string | undefined) ?? '',
+      });
     });
 
     let records: AttendanceRecord[] = attSnap.docs.map((doc) => ({
@@ -223,6 +243,11 @@ export const handler: Handler = async (event) => {
       attendanceId: doc.id,
     }));
 
+    if (facultyIdParam && facultyIdParam !== 'all') {
+      records = records.filter(
+        (r) => rosterMetaByRegNo.get(r.registrationNumber)?.facultyId === facultyIdParam
+      );
+    }
     if (dateFrom) {
       records = records.filter((r) => !r.eventDateSnapshot || r.eventDateSnapshot >= dateFrom);
     }
@@ -240,6 +265,8 @@ export const handler: Handler = async (event) => {
       [
         'S.No',
         'Registration Number',
+        'Student Name',
+        'NSS Faculty',
         'Student Email',
         'Event Name',
         'Event Date',
@@ -248,17 +275,22 @@ export const handler: Handler = async (event) => {
         'Attendance Status',
         'Uploaded At',
       ],
-      records.map((r, idx) => [
-        idx + 1,
-        r.registrationNumber,
-        emailByRegNo.get(r.registrationNumber) ?? '',
-        r.eventNameSnapshot,
-        r.eventDateSnapshot,
-        r.semesterSnapshot,
-        r.creditHoursSnapshot,
-        r.attendanceStatus,
-        r.uploadedAt,
-      ])
+      records.map((r, idx) => {
+        const meta = rosterMetaByRegNo.get(r.registrationNumber);
+        return [
+          idx + 1,
+          r.registrationNumber,
+          meta?.studentName ?? '',
+          meta?.facultyName ?? '',
+          meta?.email ?? '',
+          r.eventNameSnapshot,
+          r.eventDateSnapshot,
+          r.semesterSnapshot,
+          r.creditHoursSnapshot,
+          r.attendanceStatus,
+          r.uploadedAt,
+        ];
+      })
     );
     return csvResponse(`nss-exc-complete-attendance-${dateTag}.csv`, csv);
   } catch (err) {

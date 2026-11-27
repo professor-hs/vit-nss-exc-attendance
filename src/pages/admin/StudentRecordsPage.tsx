@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { hasAdminPermission } from '@shared/roles';
-import type { AdminStudentRecord } from '@shared/types';
+import type { AdminStudentRecord, FacultyRecord } from '@shared/types';
+import {
+  isValidVitRegistrationNumber,
+  isValidVitStudentEmail,
+  normalizeEmail,
+  normalizeRegistrationNumber,
+} from '@shared/validation';
 import { StudentDetailModal } from '@/components/admin/StudentDetailModal';
 import { AlertBanner } from '@/components/common/AlertBanner';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -8,9 +14,11 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconDownload,
+  IconPlus,
   IconSearch,
 } from '@/components/common/Icons';
 import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { Modal } from '@/components/common/Modal';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
@@ -19,7 +27,9 @@ import { formatCreditHours, triggerFileDownload } from '@/lib/format';
 export function StudentRecordsPage() {
   const { policy, semesters, adminRole } = useAuth();
 
+  const [faculties, setFaculties] = useState<FacultyRecord[]>([]);
   const [semesterId, setSemesterId] = useState(policy.activeSemesterId || 'fall_2026_27');
+  const [facultyFilter, setFacultyFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [pctFilter, setPctFilter] = useState<'ALL' | '75+' | '50-74' | '<50' | '0'>('ALL');
@@ -34,11 +44,28 @@ export function StudentRecordsPage() {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [selectedStudent, setSelectedStudent] = useState<AdminStudentRecord | null>(null);
+
+  // Add Student Modal state
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newRegNo, setNewRegNo] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newFacultyId, setNewFacultyId] = useState('faculty_1');
+  const [newDept, setNewDept] = useState('');
+  const [newYear, setNewYear] = useState('2026–27');
+  const [savingStudent, setSavingStudent] = useState(false);
+
+  // Remove Student Modal state
+  const [pendingRemoveRegNo, setPendingRemoveRegNo] = useState<string | null>(null);
+  const [removeAttendanceToo, setRemoveAttendanceToo] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   const currentCursor = cursorStack[cursorStack.length - 1];
   const currentPage = cursorStack.length;
   const canExport = hasAdminPermission(adminRole, 'export_reports');
+  const canManageRoster = hasAdminPermission(adminRole, 'import_roster');
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -48,12 +75,31 @@ export function StudentRecordsPage() {
     return () => window.clearTimeout(timer);
   }, [search]);
 
+  const loadFaculties = useCallback(async () => {
+    try {
+      const res = await api.listFaculties();
+      setFaculties(res.faculties ?? []);
+      if (res.faculties?.length) {
+        setNewFacultyId((prev) =>
+          res.faculties.some((f) => f.facultyId === prev) ? prev : res.faculties[0].facultyId
+        );
+      }
+    } catch {
+      // Non-fatal if faculties fail independently
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFaculties();
+  }, [loadFaculties]);
+
   const loadRecords = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await api.getStudentRecords({
         semesterId,
+        facultyId: facultyFilter !== 'all' ? facultyFilter : undefined,
         search: debouncedSearch || undefined,
         pctFilter,
         pageSize,
@@ -68,7 +114,7 @@ export function StudentRecordsPage() {
     } finally {
       setLoading(false);
     }
-  }, [semesterId, debouncedSearch, pctFilter, pageSize, currentCursor]);
+  }, [semesterId, facultyFilter, debouncedSearch, pctFilter, pageSize, currentCursor]);
 
   useEffect(() => {
     void loadRecords();
@@ -81,12 +127,84 @@ export function StudentRecordsPage() {
       const { blob, filename } = await api.downloadCsvExport({
         type: 'student-wise',
         semesterId,
+        facultyId: facultyFilter !== 'all' ? facultyFilter : undefined,
       });
       triggerFileDownload(blob, filename);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to export student records.');
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleAddStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const regNo = normalizeRegistrationNumber(newRegNo);
+    const email = normalizeEmail(newEmail);
+
+    if (!isValidVitRegistrationNumber(regNo)) {
+      setError('Invalid VIT Registration Number format (e.g., 23MID0283).');
+      return;
+    }
+    if (!isValidVitStudentEmail(email)) {
+      setError('Email must end with @vitstudent.ac.in.');
+      return;
+    }
+
+    setSavingStudent(true);
+    setError(null);
+    try {
+      const res = await api.commitRosterImport({
+        facultyId: newFacultyId || undefined,
+        entries: [
+          {
+            registrationNumber: regNo,
+            studentName: newName.trim(),
+            email,
+            department: newDept.trim(),
+            academicYear: newYear.trim(),
+          },
+        ],
+        allowOverwriteLinked: false,
+      });
+
+      if (res.rejectedCount > 0 && res.importedCount === 0) {
+        setError(res.rejected[0]?.message || 'Could not add student.');
+      } else {
+        setStatusMessage(res.message);
+        setAddModalOpen(false);
+        setNewRegNo('');
+        setNewName('');
+        setNewEmail('');
+        setNewDept('');
+        setCursorStack([undefined]);
+        await Promise.all([loadRecords(), loadFaculties()]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add student.');
+    } finally {
+      setSavingStudent(false);
+    }
+  };
+
+  const handleConfirmRemove = async () => {
+    if (!pendingRemoveRegNo) return;
+    setRemoving(true);
+    setError(null);
+    try {
+      const res = await api.removeStudents({
+        registrationNumber: pendingRemoveRegNo,
+        removeAttendance: removeAttendanceToo,
+      });
+      setStatusMessage(res.message);
+      setPendingRemoveRegNo(null);
+      setRemoveAttendanceToo(false);
+      setCursorStack([undefined]);
+      await Promise.all([loadRecords(), loadFaculties()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to remove student.');
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -101,27 +219,49 @@ export function StudentRecordsPage() {
               matching).
             </p>
           </div>
-          {canExport && (
-            <button
-              type="button"
-              onClick={() => void handleExportCsv()}
-              disabled={exporting}
-              className="btn-primary"
-            >
-              <IconDownload className="h-4 w-4" />
-              <span>{exporting ? 'Exporting CSV…' : 'Export CSV'}</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {canManageRoster && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (facultyFilter !== 'all') setNewFacultyId(facultyFilter);
+                  setAddModalOpen(true);
+                }}
+                className="btn-secondary"
+              >
+                <IconPlus className="h-4 w-4" />
+                <span>Add Student</span>
+              </button>
+            )}
+            {canExport && (
+              <button
+                type="button"
+                onClick={() => void handleExportCsv()}
+                disabled={exporting}
+                className="btn-primary"
+              >
+                <IconDownload className="h-4 w-4" />
+                <span>{exporting ? 'Exporting CSV…' : 'Export CSV'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {error && <AlertBanner variant="error" message={error} onDismiss={() => setError(null)} />}
+        {statusMessage && (
+          <AlertBanner
+            variant="success"
+            message={statusMessage}
+            onDismiss={() => setStatusMessage(null)}
+          />
+        )}
 
         <div className="card-padded flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="relative flex-1 lg:max-w-md">
+          <div className="relative flex-1 lg:max-w-sm">
             <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" />
             <input
               type="search"
-              placeholder="Search prefix by registration number or VIT email…"
+              placeholder="Search prefix by reg no or VIT email…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="input-field py-2 pl-9 text-xs"
@@ -129,6 +269,23 @@ export function StudentRecordsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by NSS Faculty"
+              value={facultyFilter}
+              onChange={(e) => {
+                setFacultyFilter(e.target.value);
+                setCursorStack([undefined]);
+              }}
+              className="input-field w-auto py-2 text-xs font-medium"
+            >
+              <option value="all">All Faculties ({faculties.length || 8})</option>
+              {faculties.map((fac) => (
+                <option key={fac.facultyId} value={fac.facultyId}>
+                  {fac.facultyName} ({fac.studentCount ?? 0})
+                </option>
+              ))}
+            </select>
+
             <select
               aria-label="Select semester"
               value={semesterId}
@@ -185,8 +342,8 @@ export function StudentRecordsPage() {
                 title="No matching student records"
                 description={
                   totalCount === 0
-                    ? 'Import students through Student Roster Import to populate student records.'
-                    : 'Adjust your search prefix or attendance percentage filter.'
+                    ? 'Add students here or upload faculty CSV lists in Faculties & Roster.'
+                    : 'Adjust your search prefix, faculty filter, or attendance percentage filter.'
                 }
               />
             </div>
@@ -196,13 +353,14 @@ export function StudentRecordsPage() {
                 <table className="min-w-full divide-y divide-line text-sm">
                   <thead className="bg-canvas text-left text-xs font-medium text-subtle">
                     <tr>
-                      <th className="px-5 py-3">Reg No</th>
-                      <th className="px-5 py-3">Student &amp; Email</th>
-                      <th className="px-5 py-3">Status</th>
-                      <th className="px-5 py-3 text-right">Events</th>
-                      <th className="px-5 py-3 text-right">EXC Hours</th>
-                      <th className="px-5 py-3 text-right">Attendance %</th>
-                      <th className="px-5 py-3 text-right">Details</th>
+                      <th className="px-4 py-3">Reg No</th>
+                      <th className="px-4 py-3">Student &amp; Email</th>
+                      <th className="px-4 py-3">NSS Faculty</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Events</th>
+                      <th className="px-4 py-3 text-right">EXC Hours</th>
+                      <th className="px-4 py-3 text-right">Attendance %</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line bg-surface">
@@ -212,16 +370,25 @@ export function StudentRecordsPage() {
                         className="cursor-pointer transition-colors hover:bg-canvas/60"
                         onClick={() => setSelectedStudent(stu)}
                       >
-                        <td className="whitespace-nowrap px-5 py-3.5 font-mono font-semibold text-ink">
+                        <td className="whitespace-nowrap px-4 py-3.5 font-mono font-semibold text-ink">
                           {stu.registrationNumber}
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td className="px-4 py-3.5">
                           {stu.studentName && (
                             <p className="font-medium text-ink">{stu.studentName}</p>
                           )}
                           <p className="text-xs text-muted">{stu.email}</p>
                         </td>
-                        <td className="whitespace-nowrap px-5 py-3.5">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-xs">
+                          {stu.facultyName ? (
+                            <span className="rounded-md border border-sage-border bg-sage px-2 py-0.5 font-medium text-forest-dark">
+                              {stu.facultyName}
+                            </span>
+                          ) : (
+                            <span className="text-subtle">Unassigned</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5">
                           {stu.isVerified ? (
                             <span className="rounded-md border border-sage-border bg-sage px-2 py-0.5 text-xs font-medium text-forest-dark">
                               Verified
@@ -232,13 +399,13 @@ export function StudentRecordsPage() {
                             </span>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-5 py-3.5 text-right text-muted">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right text-muted">
                           {stu.eventsAttended} / {stu.eligibleEventsCount}
                         </td>
-                        <td className="whitespace-nowrap px-5 py-3.5 text-right font-semibold text-ink">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right font-semibold text-ink">
                           {formatCreditHours(stu.totalCreditHours)} hrs
                         </td>
-                        <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
                           <span
                             className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
                               stu.attendancePercentage >= 75
@@ -249,17 +416,31 @@ export function StudentRecordsPage() {
                             {stu.attendancePercentage}%
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedStudent(stu);
-                            }}
-                            className="rounded-md border border-line px-2.5 py-1 text-xs font-medium text-ink hover:bg-canvas"
-                          >
-                            View
-                          </button>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedStudent(stu);
+                              }}
+                              className="rounded-md border border-line px-2.5 py-1 text-xs font-medium text-ink hover:bg-canvas"
+                            >
+                              View
+                            </button>
+                            {canManageRoster && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPendingRemoveRegNo(stu.registrationNumber);
+                                }}
+                                className="rounded-md border border-danger-border bg-danger-bg px-2.5 py-1 text-xs font-medium text-danger hover:opacity-90"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -305,11 +486,183 @@ export function StudentRecordsPage() {
 
       <StudentDetailModal
         student={selectedStudent}
+        faculties={faculties}
         onClose={() => setSelectedStudent(null)}
         onUnlinked={() => {
           void loadRecords();
         }}
+        onUpdated={() => {
+          void Promise.all([loadRecords(), loadFaculties()]);
+        }}
+        onRequestRemove={(regNo) => setPendingRemoveRegNo(regNo)}
       />
+
+      {/* Add Student Modal */}
+      <Modal
+        open={addModalOpen}
+        onClose={() => !savingStudent && setAddModalOpen(false)}
+        title="Add Student to NSS Roster"
+        subtitle="Add a student and assign their NSS faculty. The faculty name will display automatically on their attendance dashboard."
+      >
+        <form onSubmit={handleAddStudent} className="space-y-3.5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="modalRegNo" className="label-text text-xs">
+                Registration Number *
+              </label>
+              <input
+                id="modalRegNo"
+                type="text"
+                placeholder="23MID0283"
+                value={newRegNo}
+                onChange={(e) => setNewRegNo(e.target.value.toUpperCase())}
+                className="input-field py-2 font-mono text-xs uppercase"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="modalStudentName" className="label-text text-xs">
+                Student Name
+              </label>
+              <input
+                id="modalStudentName"
+                type="text"
+                placeholder="Full Name"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                className="input-field py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="modalStudentEmail" className="label-text text-xs">
+              Institutional VIT Email *
+            </label>
+            <input
+              id="modalStudentEmail"
+              type="email"
+              placeholder="student.name2023@vitstudent.ac.in"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              className="input-field py-2 text-xs"
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="modalStudentFaculty" className="label-text text-xs">
+              Assigned NSS Faculty *
+            </label>
+            <select
+              id="modalStudentFaculty"
+              value={newFacultyId}
+              onChange={(e) => setNewFacultyId(e.target.value)}
+              className="input-field py-2 text-xs font-medium"
+              required
+            >
+              {faculties.map((fac) => (
+                <option key={fac.facultyId} value={fac.facultyId}>
+                  {fac.unitName || `Unit ${fac.slotNumber}`} — {fac.facultyName}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="modalStudentDept" className="label-text text-xs">
+                Department
+              </label>
+              <input
+                id="modalStudentDept"
+                type="text"
+                placeholder="e.g., SCOPE"
+                value={newDept}
+                onChange={(e) => setNewDept(e.target.value)}
+                className="input-field py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor="modalStudentYear" className="label-text text-xs">
+                Academic Year
+              </label>
+              <input
+                id="modalStudentYear"
+                type="text"
+                placeholder="2026–27"
+                value={newYear}
+                onChange={(e) => setNewYear(e.target.value)}
+                className="input-field py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-line pt-4">
+            <button
+              type="button"
+              onClick={() => setAddModalOpen(false)}
+              className="btn-secondary text-xs"
+              disabled={savingStudent}
+            >
+              Cancel
+            </button>
+            <button type="submit" disabled={savingStudent} className="btn-primary text-xs">
+              {savingStudent ? 'Adding…' : 'Add Student'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Remove Student Confirmation Modal */}
+      <Modal
+        open={Boolean(pendingRemoveRegNo)}
+        onClose={() => {
+          if (!removing) {
+            setPendingRemoveRegNo(null);
+            setRemoveAttendanceToo(false);
+          }
+        }}
+        title={pendingRemoveRegNo ? `Remove ${pendingRemoveRegNo}?` : 'Remove Student'}
+        subtitle="The student will be removed from the authorized NSS roster and unlinked from portal access."
+      >
+        <div className="space-y-4">
+          <label className="flex items-start gap-2.5 rounded-lg border border-danger-border bg-danger-bg p-3 text-xs text-danger">
+            <input
+              type="checkbox"
+              checked={removeAttendanceToo}
+              onChange={(e) => setRemoveAttendanceToo(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-danger-border text-danger focus:ring-danger"
+            />
+            <span>
+              <strong>Also delete attendance records:</strong> Permanently remove past event
+              attendance entries for this student and adjust event attendance counts.
+            </span>
+          </label>
+
+          <div className="flex justify-end gap-2 border-t border-line pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                setPendingRemoveRegNo(null);
+                setRemoveAttendanceToo(false);
+              }}
+              className="btn-secondary text-xs"
+              disabled={removing}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmRemove()}
+              disabled={removing}
+              className="rounded-lg bg-danger px-4 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {removing ? 'Removing…' : 'Confirm Remove'}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </AdminLayout>
   );
 }

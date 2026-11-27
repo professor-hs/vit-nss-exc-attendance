@@ -58,6 +58,29 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // Collection: faculties
+    // Document ID: facultyId (8 institutional NSS faculty records)
+    // Assumed fields:
+    //   - facultyId: string (required, immutable)
+    //   - slotNumber: int (required, 1..8)
+    //   - facultyName: string (required)
+    //   - unitName: string (optional)
+    //   - email: string (optional, PII - institutional faculty email)
+    //   - department: string (optional)
+    //   - isActive: bool (required)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (required)
+    //   - updatedBy: string (required, admin UID/email)
+    // Strictly admin-readable only to prevent exposing optional faculty email
+    // PII; students receive sanitized facultyName exclusively via server-side
+    // Netlify Functions. All writes occur server-side via Firebase Admin SDK.
+    // -------------------------------------------------------------------------
+    match /faculties/{facultyId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
     // Collection: semesters
     // Document ID: semesterId (e.g., fall_2026_27)
     // Readable by authenticated VIT students and admins; writes via server only.

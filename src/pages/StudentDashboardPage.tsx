@@ -103,6 +103,7 @@ export function StudentDashboardPage() {
   const selectedSemesterObj = semesterList.find((s) => s.semesterId === semesterId);
   const displaySemesterName =
     selectedSemesterObj?.semesterName ?? summary?.semester ?? policy.activeSemester;
+  const displayFacultyName = summary?.facultyName || profile?.facultyName || '';
 
   const visibleRecords =
     statusFilter === 'ALL'
@@ -118,20 +119,33 @@ export function StudentDashboardPage() {
         {/* Dashboard Header */}
         <section className="card-padded">
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <p className="text-xs font-semibold uppercase tracking-wider text-forest">
                 Student EXC Dashboard
               </p>
               <h1 className="text-2xl font-semibold tracking-tight text-ink">
-                Welcome, {profile?.displayName || 'Student'}
+                Welcome, {summary?.studentName || profile?.displayName || 'Student'}
               </h1>
-              <p className="text-sm text-muted">
-                Registration Number:{' '}
-                <span className="font-mono font-medium text-ink">
-                  {profile?.registrationNumber}
-                </span>{' '}
-                · Semester: <span className="font-medium text-ink">{displaySemesterName}</span>
-              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted">
+                <span>
+                  Registration Number:{' '}
+                  <span className="font-mono font-medium text-ink">
+                    {profile?.registrationNumber}
+                  </span>
+                </span>
+                <span>·</span>
+                <span>
+                  Semester: <span className="font-medium text-ink">{displaySemesterName}</span>
+                </span>
+                {displayFacultyName && (
+                  <>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-sage-border bg-sage px-2.5 py-0.5 text-xs font-medium text-forest-dark">
+                      NSS Faculty: {displayFacultyName}
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
@@ -199,6 +213,12 @@ export function StudentDashboardPage() {
                 <div>
                   <dt className="text-xs text-subtle">Institutional Email</dt>
                   <dd className="mt-0.5 font-medium text-ink">{profile.email}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-subtle">Assigned NSS Faculty</dt>
+                  <dd className="mt-0.5 font-medium text-forest-dark">
+                    {displayFacultyName || 'Not assigned yet'}
+                  </dd>
                 </div>
                 {profile.department && (
                   <div>
@@ -302,7 +322,8 @@ export function StudentDashboardPage() {
             <div>
               <h2 className="text-base font-semibold text-ink">Attendance History</h2>
               <p className="mt-0.5 text-xs text-subtle">
-                {displaySemesterName} · {totalRecords}{' '}
+                {displaySemesterName}
+                {displayFacultyName ? ` · Faculty: ${displayFacultyName}` : ''} · {totalRecords}{' '}
                 {totalRecords === 1 ? 'recorded event' : 'recorded events'}
               </p>
             </div>

@@ -17,7 +17,7 @@ const navItems: NavItem[] = [
   { to: '/admin/events', label: 'Events Management', permission: 'view_dashboard' },
   { to: '/admin/attendance-upload', label: 'Attendance Management', permission: 'upload_attendance' },
   { to: '/admin/students', label: 'Student Records', permission: 'view_students' },
-  { to: '/admin/roster', label: 'Student Roster Import', permission: 'import_roster' },
+  { to: '/admin/roster', label: 'Faculties & Roster', permission: 'import_roster' },
   { to: '/admin/semesters', label: 'Semester Management', permission: 'manage_semesters' },
   { to: '/admin/reports', label: 'Reports & Analytics', permission: 'export_reports' },
   { to: '/admin/audit-logs', label: 'Audit Logs', permission: 'view_audit_logs' },

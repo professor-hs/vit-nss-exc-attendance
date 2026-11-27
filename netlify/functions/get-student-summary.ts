@@ -38,10 +38,9 @@ export const handler: Handler = async (event) => {
 
     if (authCtx.isAdmin && requestedRegNo) {
       targetRegNo = normalizeRegistrationNumber(requestedRegNo);
-      const rosterSnap = await getAdminDb().collection('studentRoster').doc(targetRegNo).get();
-      targetEmail = (rosterSnap.data()?.email as string | undefined) ?? '';
-      linkedUid = (rosterSnap.data()?.linkedUid as string | null | undefined) ?? null;
-      isVerified = Boolean(linkedUid);
+      targetEmail = '';
+      linkedUid = null;
+      isVerified = false;
     } else {
       if (!authCtx.userProfile.registrationNumber) {
         throw new HttpError(
@@ -54,6 +53,22 @@ export const handler: Handler = async (event) => {
       targetEmail = authCtx.email;
     }
 
+    // Fetch single roster doc (O(1)) so assigned NSS Faculty name is always live & authoritative
+    const rosterSnap = await getAdminDb().collection('studentRoster').doc(targetRegNo).get();
+    const rosterData = rosterSnap.exists ? rosterSnap.data() : undefined;
+    if (authCtx.isAdmin && requestedRegNo) {
+      targetEmail = (rosterData?.email as string | undefined) ?? '';
+      linkedUid = (rosterData?.linkedUid as string | null | undefined) ?? null;
+      isVerified = Boolean(linkedUid);
+    }
+
+    const rosterFacultyId =
+      (rosterData?.facultyId as string | undefined) || authCtx.userProfile.facultyId || '';
+    const rosterFacultyName =
+      (rosterData?.facultyName as string | undefined) || authCtx.userProfile.facultyName || '';
+    const rosterStudentName =
+      (rosterData?.studentName as string | undefined) || authCtx.userProfile.displayName || '';
+
     const summaryDoc = await getOrMaterializeStudentSummary({
       registrationNumber: targetRegNo,
       email: targetEmail,
@@ -61,6 +76,9 @@ export const handler: Handler = async (event) => {
       policy,
       isVerified,
       linkedUid,
+      studentName: rosterStudentName,
+      facultyId: rosterFacultyId,
+      facultyName: rosterFacultyName,
     });
 
     const computed = computePercentageFromCounters({
@@ -72,7 +90,10 @@ export const handler: Handler = async (event) => {
 
     const summary: StudentAttendanceSummary = {
       registrationNumber: targetRegNo,
+      studentName: rosterStudentName || summaryDoc.studentName || '',
       email: summaryDoc.email || targetEmail,
+      facultyId: rosterFacultyId || summaryDoc.facultyId || '',
+      facultyName: rosterFacultyName || summaryDoc.facultyName || '',
       semesterId: summaryDoc.semesterId,
       semester: summaryDoc.semesterName,
       totalEventsConducted: summaryDoc.eligibleEventCount,

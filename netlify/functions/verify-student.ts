@@ -119,6 +119,8 @@ export const handler: Handler = async (event) => {
         uid: authCtx.uid,
         email: authCtx.email,
         displayName: rosterData.studentName || existingUser.displayName || authCtx.displayName,
+        facultyId: rosterData.facultyId || existingUser.facultyId || null,
+        facultyName: rosterData.facultyName || existingUser.facultyName || '',
         department: rosterData.department || existingUser.department,
         academicYear: rosterData.academicYear || existingUser.academicYear,
         registrationNumber: regNo,

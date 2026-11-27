@@ -37,6 +37,7 @@ export const handler: Handler = async (event) => {
       event.queryStringParameters?.semesterId?.trim().toLowerCase() ||
       policy.activeSemesterId;
     const search = (event.queryStringParameters?.search ?? '').trim();
+    const facultyId = (event.queryStringParameters?.facultyId ?? '').trim().toLowerCase();
     const pctFilter = (event.queryStringParameters?.pctFilter ?? 'ALL').trim();
     const pageSize = Math.min(
       50,
@@ -53,6 +54,10 @@ export const handler: Handler = async (event) => {
       let baseQuery = db
         .collection('studentSummaries')
         .where('semesterId', '==', semesterId);
+
+      if (facultyId && facultyId !== 'all') {
+        baseQuery = baseQuery.where('facultyId', '==', facultyId);
+      }
 
       if (pctFilter === '75+') {
         baseQuery = baseQuery.where('attendancePercentage', '>=', 75);
@@ -85,6 +90,8 @@ export const handler: Handler = async (event) => {
           registrationNumber: s.registrationNumber,
           studentName: s.studentName || '',
           email: s.email,
+          facultyId: s.facultyId || '',
+          facultyName: s.facultyName || '',
           department: s.department || '',
           academicYear: s.academicYear || '',
           semesterId: s.semesterId,
@@ -119,6 +126,10 @@ export const handler: Handler = async (event) => {
     // `studentSummaries` batch lookup (only 25–50 docs fetched per page!)
     const isEmailSearch = search.includes('@');
     let rosterQuery: FirebaseFirestore.Query = db.collection('studentRoster');
+
+    if (facultyId && facultyId !== 'all') {
+      rosterQuery = rosterQuery.where('facultyId', '==', facultyId);
+    }
 
     if (search) {
       if (isEmailSearch) {
@@ -169,6 +180,8 @@ export const handler: Handler = async (event) => {
         registrationNumber: entry.registrationNumber,
         studentName: entry.studentName || summary?.studentName || '',
         email: entry.email,
+        facultyId: entry.facultyId || summary?.facultyId || '',
+        facultyName: entry.facultyName || summary?.facultyName || '',
         department: entry.department || summary?.department || '',
         academicYear: entry.academicYear || summary?.academicYear || '',
         semesterId,

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { decodeCursor, encodeCursor } from '../netlify/functions/lib/cursor';
+import { buildFacultyId } from '../netlify/functions/lib/faculties';
 import { csvResponse, handleError, HttpError, jsonResponse } from '../netlify/functions/lib/http';
 import { enforceRateLimit } from '../netlify/functions/lib/rateLimit';
 import { hasAdminPermission, isValidAdminRole } from '../shared/roles';
+import { DEFAULT_FACULTIES } from '../shared/types';
 import { buildAttendanceDocId, chunkArray } from '../shared/validation';
 
 describe('Backend Cursor Pagination Codec', () => {
@@ -95,5 +97,28 @@ describe('Granular Administrator Role Separation (RBAC)', () => {
     expect(hasAdminPermission('read_only_admin', 'upload_attendance')).toBe(false);
     expect(hasAdminPermission('read_only_admin', 'manage_events')).toBe(false);
     expect(hasAdminPermission(null, 'view_dashboard')).toBe(false);
+  });
+});
+
+describe('8 NSS Faculties Configuration', () => {
+  it('defines 8 ordered default NSS faculty slots with stable IDs', () => {
+    expect(DEFAULT_FACULTIES).toHaveLength(8);
+    expect(DEFAULT_FACULTIES.map((f) => f.slotNumber)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(DEFAULT_FACULTIES.map((f) => f.facultyId)).toEqual([
+      'faculty_1',
+      'faculty_2',
+      'faculty_3',
+      'faculty_4',
+      'faculty_5',
+      'faculty_6',
+      'faculty_7',
+      'faculty_8',
+    ]);
+  });
+
+  it('normalizes faculty IDs cleanly', () => {
+    expect(buildFacultyId('faculty_3')).toBe('faculty_3');
+    expect(buildFacultyId('Dr. K. Ramesh', 2)).toBe('faculty_2');
+    expect(buildFacultyId('Dr. S. Kavitha')).toBe('faculty_dr_s_kavitha');
   });
 });

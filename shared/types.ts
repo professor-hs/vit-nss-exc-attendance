@@ -61,12 +61,48 @@ export const DEFAULT_ATTENDANCE_POLICY: AttendancePolicyConfig = {
   minimumAttendancePercent: 75,
 };
 
+export interface FacultyRecord {
+  facultyId: string; // e.g. faculty_1 .. faculty_8
+  slotNumber: number; // 1..8
+  facultyName: string; // e.g. Dr. K. Ramesh
+  unitName?: string; // e.g. NSS Unit 1
+  email?: string;
+  department?: string;
+  studentCount?: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export const DEFAULT_FACULTY_COUNT = 8;
+
+export const DEFAULT_FACULTIES: FacultyRecord[] = Array.from(
+  { length: DEFAULT_FACULTY_COUNT },
+  (_, index) => {
+    const slot = index + 1;
+    return {
+      facultyId: `faculty_${slot}`,
+      slotNumber: slot,
+      facultyName: `Faculty ${slot}`,
+      unitName: `NSS Unit ${slot}`,
+      email: '',
+      department: '',
+      studentCount: 0,
+      isActive: true,
+      createdAt: '2026-07-01T00:00:00.000Z',
+    };
+  }
+);
+
 export interface UserProfile {
   uid: string;
   email: string;
   displayName?: string;
   photoURL?: string;
   registrationNumber: string | null;
+  facultyId?: string | null;
+  facultyName?: string;
   department?: string;
   academicYear?: string;
   role: UserRole;
@@ -80,6 +116,8 @@ export interface StudentRosterEntry {
   registrationNumber: string;
   studentName?: string;
   email: string;
+  facultyId?: string;
+  facultyName?: string;
   department?: string;
   academicYear?: string;
   isActive: boolean;
@@ -135,6 +173,8 @@ export interface StudentSummaryDoc {
   registrationNumber: string;
   studentName?: string;
   email: string;
+  facultyId?: string;
+  facultyName?: string;
   department?: string;
   academicYear?: string;
   semesterId: string;
@@ -154,6 +194,9 @@ export interface AuditLogEntry {
   action:
     | 'STUDENT_VERIFIED'
     | 'STUDENT_UNLINKED'
+    | 'STUDENT_ADDED'
+    | 'STUDENT_REMOVED'
+    | 'FACULTY_UPDATED'
     | 'SEMESTER_CREATED'
     | 'SEMESTER_UPDATED'
     | 'EVENT_CREATED'
@@ -224,7 +267,10 @@ export interface UploadBatchDoc {
 
 export interface StudentAttendanceSummary {
   registrationNumber: string;
+  studentName?: string;
   email: string;
+  facultyId?: string;
+  facultyName?: string;
   semesterId: string;
   semester: string;
   totalEventsConducted: number;
@@ -304,6 +350,8 @@ export interface AdminStudentRecord {
   registrationNumber: string;
   studentName?: string;
   email: string;
+  facultyId?: string;
+  facultyName?: string;
   department?: string;
   academicYear?: string;
   semesterId: string;
