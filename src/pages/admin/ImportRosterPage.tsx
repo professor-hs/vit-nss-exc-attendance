@@ -91,7 +91,7 @@ export function ImportRosterPage() {
   const [editingFaculty, setEditingFaculty] = useState<FacultyRecord | null>(null);
   const [isAddingFaculty, setIsAddingFaculty] = useState(false);
   const [facNameInput, setFacNameInput] = useState('');
-  const [facUnitInput, setFacUnitInput] = useState('');
+  const [facPositionInput, setFacPositionInput] = useState('');
   const [facDeptInput, setFacDeptInput] = useState('');
   const [facEmailInput, setFacEmailInput] = useState('');
   const [savingFaculty, setSavingFaculty] = useState(false);
@@ -200,11 +200,20 @@ export function ImportRosterPage() {
     }
   }, [selectedSemesterId, loadRoster]);
 
+  const getDisplayPosition = (fac: FacultyRecord): string => {
+    if (fac.position?.trim()) return fac.position.trim();
+    const legacy = fac.unitName?.trim() || '';
+    if (legacy && !/^(nss\s+)?(unit|faculty)\s*[-]?\s*\d+$/i.test(legacy)) {
+      return legacy;
+    }
+    return '';
+  };
+
   const openEditFacultyModal = (fac: FacultyRecord) => {
     setIsAddingFaculty(false);
     setEditingFaculty(fac);
     setFacNameInput(fac.facultyName);
-    setFacUnitInput(fac.unitName || `Faculty ${fac.slotNumber}`);
+    setFacPositionInput(getDisplayPosition(fac));
     setFacDeptInput(fac.department || '');
     setFacEmailInput(fac.email || '');
   };
@@ -212,9 +221,8 @@ export function ImportRosterPage() {
   const openAddFacultyModal = () => {
     setEditingFaculty(null);
     setIsAddingFaculty(true);
-    const nextSlot = faculties.length + 1;
     setFacNameInput('');
-    setFacUnitInput(`Faculty ${nextSlot}`);
+    setFacPositionInput('');
     setFacDeptInput('');
     setFacEmailInput('');
   };
@@ -230,7 +238,7 @@ export function ImportRosterPage() {
         facultyId: editingFaculty?.facultyId,
         slotNumber: editingFaculty?.slotNumber ?? faculties.length + 1,
         facultyName: facNameInput.trim(),
-        unitName: facUnitInput.trim(),
+        position: facPositionInput.trim(),
         department: facDeptInput.trim(),
         email: facEmailInput.trim(),
       });
@@ -772,10 +780,11 @@ export function ImportRosterPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {faculties.map((fac) => {
                 const isFocused = directoryFacultyId === fac.facultyId;
+                const displayPosition = getDisplayPosition(fac);
                 return (
                   <div
                     key={fac.facultyId}
-                    className={`rounded-xl border bg-surface p-4 transition-all ${
+                    className={`flex flex-col justify-between rounded-xl border bg-surface p-4 transition-all ${
                       isFocused
                         ? 'border-forest ring-1 ring-forest/30'
                         : 'border-line hover:border-forest/40'
@@ -783,17 +792,27 @@ export function ImportRosterPage() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-forest">
-                          Faculty {fac.slotNumber}
-                        </p>
                         <h3
-                          className="mt-0.5 truncate text-sm font-semibold text-ink"
+                          className="text-sm font-bold leading-snug text-ink"
                           title={fac.facultyName}
                         >
                           {fac.facultyName}
                         </h3>
+                        {displayPosition && (
+                          <p
+                            className="mt-0.5 truncate text-xs font-medium text-forest"
+                            title={displayPosition}
+                          >
+                            {displayPosition}
+                          </p>
+                        )}
                         {fac.department && (
-                          <p className="truncate text-[11px] text-subtle">{fac.department}</p>
+                          <p
+                            className="mt-0.5 truncate text-xs text-subtle"
+                            title={fac.department}
+                          >
+                            {fac.department}
+                          </p>
                         )}
                       </div>
                       <span className="shrink-0 rounded-md border border-sage-border bg-sage px-2 py-0.5 text-xs font-semibold text-forest-dark">
@@ -859,7 +878,8 @@ export function ImportRosterPage() {
               >
                 {faculties.map((fac) => (
                   <option key={fac.facultyId} value={fac.facultyId}>
-                    Faculty {fac.slotNumber} — {fac.facultyName} (
+                    {fac.facultyName}
+                    {fac.department ? ` · ${fac.department}` : ''} (
                     {(fac.studentCount ?? 0).toLocaleString()} students)
                   </option>
                 ))}
@@ -1013,7 +1033,8 @@ export function ImportRosterPage() {
                 >
                   {faculties.map((fac) => (
                     <option key={fac.facultyId} value={fac.facultyId}>
-                      Faculty {fac.slotNumber} — {fac.facultyName}
+                      {fac.facultyName}
+                      {fac.department ? ` · ${fac.department}` : ''}
                     </option>
                   ))}
                 </select>
@@ -1368,7 +1389,7 @@ export function ImportRosterPage() {
         }}
         title={
           editingFaculty
-            ? `Edit Faculty ${editingFaculty.slotNumber} (${semesterTitle})`
+            ? `Edit ${editingFaculty.facultyName} (${semesterTitle})`
             : `Add NSS Faculty (${semesterTitle})`
         }
         subtitle="Renaming a faculty automatically updates the faculty name shown on all assigned students' attendance dashboards."
@@ -1381,7 +1402,7 @@ export function ImportRosterPage() {
             <input
               id="facNameInput"
               type="text"
-              placeholder="e.g., Dr. K. Ramesh"
+              placeholder="e.g., Dr. BOOPALAN G"
               value={facNameInput}
               onChange={(e) => setFacNameInput(e.target.value)}
               className="input-field py-2 text-sm"
@@ -1391,26 +1412,26 @@ export function ImportRosterPage() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="facUnitInput" className="label-text text-xs">
-                Faculty Label
+              <label htmlFor="facPositionInput" className="label-text text-xs">
+                Position
               </label>
               <input
-                id="facUnitInput"
+                id="facPositionInput"
                 type="text"
-                placeholder="e.g., Faculty 1"
-                value={facUnitInput}
-                onChange={(e) => setFacUnitInput(e.target.value)}
+                placeholder="e.g., NSS Programme Officer"
+                value={facPositionInput}
+                onChange={(e) => setFacPositionInput(e.target.value)}
                 className="input-field py-2 text-xs"
               />
             </div>
             <div>
               <label htmlFor="facDeptInput" className="label-text text-xs">
-                School / Department
+                School
               </label>
               <input
                 id="facDeptInput"
                 type="text"
-                placeholder="e.g., SCOPE"
+                placeholder="e.g., SELECT, SCORE, SBST"
                 value={facDeptInput}
                 onChange={(e) => setFacDeptInput(e.target.value)}
                 className="input-field py-2 text-xs"

@@ -564,7 +564,8 @@ export function StudentRecordsPage() {
             >
               {faculties.map((fac) => (
                 <option key={fac.facultyId} value={fac.facultyId}>
-                  {fac.unitName || `Unit ${fac.slotNumber}`} — {fac.facultyName}
+                  {fac.facultyName}
+                  {fac.department ? ` · ${fac.department}` : ''}
                 </option>
               ))}
             </select>

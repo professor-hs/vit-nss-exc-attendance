@@ -22,6 +22,7 @@ interface SaveFacultyRequest {
   facultyId?: string;
   slotNumber?: number;
   facultyName?: string;
+  position?: string;
   unitName?: string;
   email?: string;
   department?: string;
@@ -45,6 +46,7 @@ export const handler: Handler = async (event) => {
     const body = parseJsonBody<SaveFacultyRequest>(event);
     const semesterId = (body.semesterId ?? '').trim().toLowerCase() || DEFAULT_SEMESTER_ID;
     const facultyName = String(body.facultyName ?? '').trim();
+    const position = String(body.position ?? '').trim();
     const unitName = String(body.unitName ?? '').trim();
     const email = String(body.email ?? '').trim().toLowerCase();
     const department = String(body.department ?? '').trim();
@@ -81,7 +83,8 @@ export const handler: Handler = async (event) => {
       semesterId: resolvedSemId,
       slotNumber: existingData?.slotNumber ?? targetSlot,
       facultyName,
-      unitName: unitName || existingData?.unitName || `Faculty ${existingData?.slotNumber ?? targetSlot}`,
+      position,
+      unitName: unitName || existingData?.unitName || '',
       email,
       department,
       isActive: true,

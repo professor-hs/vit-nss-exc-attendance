@@ -69,9 +69,10 @@ export interface FacultyRecord {
   semesterId?: string; // e.g. fall_2026_27
   slotNumber: number; // 1..N
   facultyName: string; // e.g. Dr. K. Ramesh
-  unitName?: string; // e.g. NSS Unit 1
+  position?: string; // e.g. NSS Programme Officer / Associate Professor
+  unitName?: string; // legacy optional field
   email?: string;
-  department?: string;
+  department?: string; // School (e.g. SELECT, SCORE, SBST)
   studentCount?: number;
   isActive: boolean;
   createdAt: string;

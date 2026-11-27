@@ -276,6 +276,7 @@ export const api = {
     facultyId?: string;
     slotNumber?: number;
     facultyName: string;
+    position?: string;
     unitName?: string;
     email?: string;
     department?: string;
