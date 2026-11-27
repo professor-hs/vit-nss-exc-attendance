@@ -1,9 +1,10 @@
 import type { Handler } from '@netlify/functions';
-import type {
-  AdminStudentRecord,
-  PaginatedResponse,
-  StudentRosterEntry,
-  StudentSummaryDoc,
+import {
+  DEFAULT_SEMESTER_ID,
+  type AdminStudentRecord,
+  type PaginatedResponse,
+  type StudentRosterEntry,
+  type StudentSummaryDoc,
 } from '../../shared/types';
 import {
   buildStudentSummaryDocId,
@@ -123,9 +124,84 @@ export const handler: Handler = async (event) => {
       return jsonResponse(200, response);
     }
 
-    // Path B: Default & Search — cursor-paginated over `studentRoster` joined with O(pageSize)
-    // `studentSummaries` batch lookup (only 25–50 docs fetched per page!)
+    // Path B (Non-Fall Semesters): query indexed `studentSummaries` scoped cleanly to this semester
     const isEmailSearch = search.includes('@');
+    if (semesterId !== DEFAULT_SEMESTER_ID) {
+      let sumQuery: FirebaseFirestore.Query = db
+        .collection('studentSummaries')
+        .where('semesterId', '==', semesterId);
+
+      if (facultyId && facultyId !== 'all') {
+        sumQuery = sumQuery.where('facultyId', '==', facultyId);
+      }
+
+      if (search) {
+        if (isEmailSearch) {
+          const lower = search.toLowerCase();
+          sumQuery = sumQuery
+            .where('email', '>=', lower)
+            .where('email', '<=', `${lower}\uf8ff`)
+            .orderBy('email', 'asc');
+        } else {
+          const upper = normalizeRegistrationNumber(search);
+          sumQuery = sumQuery
+            .where('registrationNumber', '>=', upper)
+            .where('registrationNumber', '<=', `${upper}\uf8ff`)
+            .orderBy('registrationNumber', 'asc');
+        }
+      } else {
+        sumQuery = sumQuery.orderBy('registrationNumber', 'asc');
+      }
+
+      const countSnap = await sumQuery.count().get();
+      if (cursorValues && cursorValues.length === 1) {
+        sumQuery = sumQuery.startAfter(cursorValues[0]);
+      }
+
+      const sumSnap = await sumQuery.limit(pageSize + 1).get();
+      const hasMore = sumSnap.docs.length > pageSize;
+      const pageDocs = hasMore ? sumSnap.docs.slice(0, pageSize) : sumSnap.docs;
+
+      const items: AdminStudentRecord[] = pageDocs.map((doc) => {
+        const s = doc.data() as StudentSummaryDoc;
+        return {
+          registrationNumber: s.registrationNumber,
+          studentName: s.studentName || '',
+          programme: s.programme || '',
+          email: s.email || '',
+          facultyId: s.facultyId || '',
+          facultyName: s.facultyName || '',
+          department: s.department || '',
+          academicYear: s.academicYear || '',
+          semesterId: s.semesterId,
+          isActive: s.isActive !== false,
+          isVerified: Boolean(s.isVerified),
+          linkedUid: s.linkedUid ?? null,
+          eventsAttended: s.eventsAttended ?? 0,
+          totalCreditHours: s.totalCreditHours ?? 0,
+          attendancePercentage: s.attendancePercentage ?? 0,
+          eligibleEventsCount: eligibleEventCount,
+          lastUpdated: s.lastUpdated,
+        };
+      });
+
+      const lastItem = items[items.length - 1];
+      const nextCursor =
+        hasMore && lastItem
+          ? encodeCursor([isEmailSearch ? lastItem.email : lastItem.registrationNumber])
+          : null;
+
+      return jsonResponse(200, {
+        items,
+        totalCount: countSnap.data().count,
+        pageSize,
+        nextCursor,
+        hasMore,
+      } satisfies PaginatedResponse<AdminStudentRecord>);
+    }
+
+    // Path C (Fall Semester): cursor-paginated over `studentRoster` joined with O(pageSize)
+    // `studentSummaries` batch lookup so 100% of existing Fall records are always visible
     let rosterQuery: FirebaseFirestore.Query = db.collection('studentRoster');
 
     if (facultyId && facultyId !== 'all') {
@@ -151,6 +227,19 @@ export const handler: Handler = async (event) => {
     }
 
     const countSnap = await rosterQuery.count().get();
+    let totalCount = countSnap.data().count;
+    if ((!facultyId || facultyId === 'all') && !search) {
+      try {
+        const otherSemSnap = await db
+          .collection('studentRoster')
+          .where('semesterId', '!=', DEFAULT_SEMESTER_ID)
+          .count()
+          .get();
+        totalCount = Math.max(0, totalCount - otherSemSnap.data().count);
+      } catch {
+        // Non-fatal fallback
+      }
+    }
     if (cursorValues && cursorValues.length === 1) {
       rosterQuery = rosterQuery.startAfter(cursorValues[0]);
     }
@@ -159,10 +248,18 @@ export const handler: Handler = async (event) => {
     const hasMore = rosterSnap.docs.length > pageSize;
     const pageDocs = hasMore ? rosterSnap.docs.slice(0, pageSize) : rosterSnap.docs;
 
-    const rosterEntries: StudentRosterEntry[] = pageDocs.map((doc) => ({
-      ...(doc.data() as StudentRosterEntry),
-      registrationNumber: doc.id,
-    }));
+    const rosterEntries: StudentRosterEntry[] = pageDocs
+      .map((doc) => ({
+        ...(doc.data() as StudentRosterEntry),
+        registrationNumber: doc.id,
+      }))
+      .filter(
+        (entry) =>
+          !entry.semesterId ||
+          entry.semesterId === DEFAULT_SEMESTER_ID ||
+          Boolean(entry.semesterFaculties?.[DEFAULT_SEMESTER_ID]) ||
+          Boolean(entry.semesterIds?.includes(DEFAULT_SEMESTER_ID))
+      );
 
     // Batch-fetch ONLY this page's 25–50 summary docs (zero full-collection scans)
     const summaryIds = rosterEntries.map((r) =>
@@ -198,15 +295,16 @@ export const handler: Handler = async (event) => {
       };
     });
 
-    const lastEntry = rosterEntries[rosterEntries.length - 1];
+    const lastDoc = pageDocs[pageDocs.length - 1];
+    const lastRaw = lastDoc ? (lastDoc.data() as StudentRosterEntry) : null;
     const nextCursor =
-      hasMore && lastEntry
-        ? encodeCursor([isEmailSearch ? lastEntry.email : lastEntry.registrationNumber])
+      hasMore && lastDoc
+        ? encodeCursor([isEmailSearch ? (lastRaw?.email ?? '') : lastDoc.id])
         : null;
 
     const response: PaginatedResponse<AdminStudentRecord> = {
       items,
-      totalCount: countSnap.data().count,
+      totalCount,
       pageSize,
       nextCursor,
       hasMore,

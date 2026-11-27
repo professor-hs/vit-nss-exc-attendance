@@ -1,5 +1,5 @@
 import type { EventStatus } from '@shared/types';
-import { IconCheck } from './Icons';
+import { IconCheck, IconClose } from './Icons';
 
 const eventStatusStyles: Record<EventStatus, string> = {
   Draft: 'bg-canvas text-muted border-line',
@@ -21,6 +21,15 @@ export function EventStatusBadge({ status }: { status: EventStatus }) {
 }
 
 export function AttendanceStatusBadge({ status = 'Present' }: { status?: string }) {
+  if (status === 'Absent') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-bg px-2 py-0.5 text-xs font-medium text-danger">
+        <IconClose className="h-3 w-3 text-danger" />
+        Absent
+      </span>
+    );
+  }
+
   return (
     <span className="inline-flex items-center gap-1 rounded-md border border-sage-border bg-sage px-2 py-0.5 text-xs font-medium text-forest-dark">
       <IconCheck className="h-3 w-3 text-forest" />

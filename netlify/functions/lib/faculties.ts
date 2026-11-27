@@ -1,72 +1,211 @@
-import { DEFAULT_FACULTIES, type FacultyRecord } from '../../../shared/types';
+import {
+  DEFAULT_FACULTIES,
+  DEFAULT_SEMESTER_ID,
+  type FacultyRecord,
+} from '../../../shared/types';
 import { chunkArray } from '../../../shared/validation';
 import { getAdminDb } from './firebaseAdmin';
 
 const SAFE_BATCH_WRITE_LIMIT = 400;
 
 /**
- * Generates a normalized document ID for a faculty record (e.g. `faculty_1` or slug).
+ * Generates a normalized document ID for a faculty record.
+ * - Preserves `faculty_1..faculty_N` for the original Fall Semester (`fall_2026_27`)
+ *   so all existing Fall student assignments stay 100% intact.
+ * - Namespaces new semesters cleanly as `{semesterId}_faculty_{slot}`.
  */
-export function buildFacultyId(input: string, slotNumber?: number): string {
+export function buildFacultyId(
+  input: string,
+  slotNumber?: number,
+  semesterId: string = DEFAULT_SEMESTER_ID
+): string {
+  const cleanSem = (semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
   const trimmed = input.trim().toLowerCase();
-  if (/^faculty_[a-z0-9_]+$/.test(trimmed)) {
+
+  if (
+    /^faculty_[a-z0-9_]+$/.test(trimmed) ||
+    (cleanSem !== DEFAULT_SEMESTER_ID && trimmed.startsWith(`${cleanSem}_faculty_`))
+  ) {
     return trimmed;
   }
+
   if (slotNumber && Number.isInteger(slotNumber) && slotNumber >= 1) {
-    return `faculty_${slotNumber}`;
+    return cleanSem === DEFAULT_SEMESTER_ID
+      ? `faculty_${slotNumber}`
+      : `${cleanSem}_faculty_${slotNumber}`;
   }
+
   const slug = trimmed
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
-    .slice(0, 40);
-  return slug ? `faculty_${slug}` : `faculty_${Date.now()}`;
+    .slice(0, 36);
+  const base = slug ? `faculty_${slug}` : `faculty_${Date.now()}`;
+  return cleanSem === DEFAULT_SEMESTER_ID ? base : `${cleanSem}_${base}`;
 }
 
 /**
- * Ensures the 8 default NSS Faculty slots exist in Firestore on first access.
+ * Fetches all faculty records belonging to a specific semester.
+ * Legacy faculty documents without `semesterId` automatically belong to `fall_2026_27`
+ * (and are seamlessly tagged without touching any existing names or student assignments).
+ */
+export async function ensureFacultiesForSemester(
+  semesterId: string = DEFAULT_SEMESTER_ID,
+  desiredCount?: number
+): Promise<FacultyRecord[]> {
+  const cleanSem = (semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
+  const db = getAdminDb();
+  const snap = await db.collection('faculties').get();
+
+  const matching: FacultyRecord[] = [];
+  const legacyFallIdsToTag: string[] = [];
+
+  snap.docs.forEach((doc) => {
+    const data = doc.data() as FacultyRecord;
+    const docSem = (data.semesterId || '').trim().toLowerCase();
+
+    if (cleanSem === DEFAULT_SEMESTER_ID) {
+      if (!docSem || docSem === DEFAULT_SEMESTER_ID) {
+        matching.push({
+          ...data,
+          facultyId: doc.id,
+          semesterId: DEFAULT_SEMESTER_ID,
+        });
+        if (!docSem) legacyFallIdsToTag.push(doc.id);
+      }
+    } else if (docSem === cleanSem) {
+      matching.push({
+        ...data,
+        facultyId: doc.id,
+        semesterId: cleanSem,
+      });
+    }
+  });
+
+  // Non-destructively backfill semesterId on legacy Fall Semester faculty docs
+  if (legacyFallIdsToTag.length > 0) {
+    const tagBatch = db.batch();
+    legacyFallIdsToTag.forEach((id) => {
+      tagBatch.set(
+        db.collection('faculties').doc(id),
+        { semesterId: DEFAULT_SEMESTER_ID },
+        { merge: true }
+      );
+    });
+    await tagBatch.commit();
+  }
+
+  // If brand-new Fall Semester has 0 faculties at all, seed default 8 slots
+  if (matching.length === 0 && cleanSem === DEFAULT_SEMESTER_ID) {
+    const countToCreate = desiredCount && desiredCount >= 1 ? desiredCount : DEFAULT_FACULTIES.length;
+    const now = new Date().toISOString();
+    const batch = db.batch();
+    for (let slot = 1; slot <= countToCreate; slot += 1) {
+      const fac: FacultyRecord = {
+        facultyId: `faculty_${slot}`,
+        semesterId: DEFAULT_SEMESTER_ID,
+        slotNumber: slot,
+        facultyName: `Faculty ${slot}`,
+        unitName: `Faculty ${slot}`,
+        email: '',
+        department: '',
+        studentCount: 0,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      batch.set(db.collection('faculties').doc(fac.facultyId), fac);
+      matching.push(fac);
+    }
+    await batch.commit();
+  } else if (desiredCount && desiredCount > matching.length) {
+    // Provision additional slots up to desiredCount without removing/renaming existing faculties
+    const existingSlots = new Set(matching.map((f) => f.slotNumber));
+    const now = new Date().toISOString();
+    const batch = db.batch();
+    let createdAny = false;
+
+    for (let slot = 1; slot <= desiredCount; slot += 1) {
+      if (existingSlots.has(slot)) continue;
+      const facultyId = buildFacultyId(`Faculty ${slot}`, slot, cleanSem);
+      const fac: FacultyRecord = {
+        facultyId,
+        semesterId: cleanSem,
+        slotNumber: slot,
+        facultyName: `Faculty ${slot}`,
+        unitName: `Faculty ${slot}`,
+        email: '',
+        department: '',
+        studentCount: 0,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      batch.set(db.collection('faculties').doc(facultyId), fac);
+      matching.push(fac);
+      createdAny = true;
+    }
+
+    if (createdAny) {
+      await batch.commit();
+    }
+  }
+
+  matching.sort((a, b) => (a.slotNumber ?? 999) - (b.slotNumber ?? 999));
+  return matching;
+}
+
+/**
+ * Backward-compatible helper for default Fall Semester.
  */
 export async function ensureDefaultFaculties(): Promise<FacultyRecord[]> {
-  const db = getAdminDb();
-  const snap = await db.collection('faculties').orderBy('slotNumber', 'asc').get();
-
-  if (!snap.empty) {
-    return snap.docs.map((doc) => ({
-      ...(doc.data() as FacultyRecord),
-      facultyId: doc.id,
-    }));
-  }
-
-  const now = new Date().toISOString();
-  const batch = db.batch();
-  const seeded: FacultyRecord[] = DEFAULT_FACULTIES.map((fac) => ({
-    ...fac,
-    createdAt: now,
-    updatedAt: now,
-  }));
-
-  for (const fac of seeded) {
-    batch.set(db.collection('faculties').doc(fac.facultyId), fac);
-  }
-  await batch.commit();
-
-  return seeded;
+  return ensureFacultiesForSemester(DEFAULT_SEMESTER_ID);
 }
 
 /**
- * Lists all faculties ordered by slotNumber with live O(1) `.count()` student counts per faculty.
+ * Lists all faculties for a semester ordered by slotNumber with live O(1) `.count()` student counts.
  */
-export async function listFacultiesWithCounts(): Promise<FacultyRecord[]> {
+export async function listFacultiesWithCounts(
+  semesterId: string = DEFAULT_SEMESTER_ID
+): Promise<FacultyRecord[]> {
+  const cleanSem = (semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
   const db = getAdminDb();
-  const faculties = await ensureDefaultFaculties();
+
+  // Check semester's configured facultyCount if any
+  const semSnap = await db.collection('semesters').doc(cleanSem).get();
+  const configuredCount = semSnap.exists
+    ? Number(semSnap.get('facultyCount') ?? 0) || undefined
+    : undefined;
+
+  const faculties = await ensureFacultiesForSemester(cleanSem, configuredCount);
 
   const counts = await Promise.all(
     faculties.map(async (fac) => {
-      const countSnap = await db
-        .collection('studentRoster')
-        .where('facultyId', '==', fac.facultyId)
-        .count()
-        .get();
-      return countSnap.data().count;
+      if (cleanSem === DEFAULT_SEMESTER_ID) {
+        // Guaranteed 100% accurate for all existing Fall students in studentRoster
+        const countSnap = await db
+          .collection('studentRoster')
+          .where('facultyId', '==', fac.facultyId)
+          .count()
+          .get();
+        return countSnap.data().count;
+      }
+
+      try {
+        const sumCountSnap = await db
+          .collection('studentSummaries')
+          .where('semesterId', '==', cleanSem)
+          .where('facultyId', '==', fac.facultyId)
+          .count()
+          .get();
+        return sumCountSnap.data().count;
+      } catch {
+        const rosterCountSnap = await db
+          .collection('studentRoster')
+          .where('facultyId', '==', fac.facultyId)
+          .count()
+          .get();
+        return rosterCountSnap.data().count;
+      }
     })
   );
 
@@ -77,14 +216,14 @@ export async function listFacultiesWithCounts(): Promise<FacultyRecord[]> {
 }
 
 /**
- * Returns a Map<facultyId, FacultyRecord> and lookup by lowercased facultyName.
+ * Returns lookup maps for a semester's faculties (or all faculties if semesterId is omitted).
  */
-export async function getFacultyLookup(): Promise<{
+export async function getFacultyLookup(semesterId?: string): Promise<{
   byId: Map<string, FacultyRecord>;
   byNameLower: Map<string, FacultyRecord>;
   all: FacultyRecord[];
 }> {
-  const all = await ensureDefaultFaculties();
+  const all = await ensureFacultiesForSemester(semesterId || DEFAULT_SEMESTER_ID);
   const byId = new Map<string, FacultyRecord>();
   const byNameLower = new Map<string, FacultyRecord>();
 
@@ -102,6 +241,24 @@ export async function getFacultyLookup(): Promise<{
 }
 
 /**
+ * Counts how many faculties currently exist for every semester (single fast read).
+ */
+export async function getFacultyCountsBySemester(): Promise<Map<string, number>> {
+  const db = getAdminDb();
+  const snap = await db.collection('faculties').select('semesterId').get();
+  const counts = new Map<string, number>();
+
+  snap.docs.forEach((doc) => {
+    const semId = ((doc.get('semesterId') as string | undefined) || DEFAULT_SEMESTER_ID)
+      .trim()
+      .toLowerCase();
+    counts.set(semId, (counts.get(semId) ?? 0) + 1);
+  });
+
+  return counts;
+}
+
+/**
  * Fetches a single faculty record by ID.
  */
 export async function getFacultyById(facultyId: string): Promise<FacultyRecord | null> {
@@ -109,23 +266,26 @@ export async function getFacultyById(facultyId: string): Promise<FacultyRecord |
   const db = getAdminDb();
   const snap = await db.collection('faculties').doc(facultyId).get();
   if (!snap.exists) return null;
+  const data = snap.data() as FacultyRecord;
   return {
-    ...(snap.data() as FacultyRecord),
+    ...data,
     facultyId: snap.id,
+    semesterId: data.semesterId || DEFAULT_SEMESTER_ID,
   };
 }
 
 /**
- * Propagates a renamed faculty's display name across all assigned `studentRoster`,
- * `studentSummaries`, and linked `users` documents in safe 400-doc batches so every
- * student immediately sees the updated Faculty Name during their attendance display.
+ * Propagates a renamed faculty's display name across assigned `studentRoster`,
+ * `studentSummaries`, and linked `users` documents in safe 400-doc batches.
  */
 export async function syncFacultyNameToStudents(params: {
   facultyId: string;
   facultyName: string;
+  semesterId?: string;
 }): Promise<number> {
   const db = getAdminDb();
   const now = new Date().toISOString();
+  const semId = (params.semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
 
   const [rosterSnap, summariesSnap] = await Promise.all([
     db.collection('studentRoster').where('facultyId', '==', params.facultyId).get(),
@@ -138,19 +298,27 @@ export async function syncFacultyNameToStudents(params: {
     if (uid) linkedUids.push(uid);
   });
 
-  // Update studentRoster docs
   for (const chunk of chunkArray(rosterSnap.docs, SAFE_BATCH_WRITE_LIMIT)) {
     const batch = db.batch();
     chunk.forEach((doc) => {
-      batch.update(doc.ref, {
-        facultyName: params.facultyName,
-        updatedAt: now,
-      });
+      batch.set(
+        doc.ref,
+        {
+          facultyName: params.facultyName,
+          semesterFaculties: {
+            [semId]: {
+              facultyId: params.facultyId,
+              facultyName: params.facultyName,
+            },
+          },
+          updatedAt: now,
+        },
+        { merge: true }
+      );
     });
     await batch.commit();
   }
 
-  // Update studentSummaries docs
   for (const chunk of chunkArray(summariesSnap.docs, SAFE_BATCH_WRITE_LIMIT)) {
     const batch = db.batch();
     chunk.forEach((doc) => {
@@ -162,7 +330,6 @@ export async function syncFacultyNameToStudents(params: {
     await batch.commit();
   }
 
-  // Update linked users docs
   for (const chunk of chunkArray(linkedUids, SAFE_BATCH_WRITE_LIMIT)) {
     const batch = db.batch();
     chunk.forEach((uid) => {
@@ -179,5 +346,5 @@ export async function syncFacultyNameToStudents(params: {
     await batch.commit();
   }
 
-  return rosterSnap.size;
+  return Math.max(rosterSnap.size, summariesSnap.size);
 }

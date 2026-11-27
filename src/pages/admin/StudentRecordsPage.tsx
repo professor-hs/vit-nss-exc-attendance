@@ -76,17 +76,19 @@ export function StudentRecordsPage() {
 
   const loadFaculties = useCallback(async () => {
     try {
-      const res = await api.listFaculties();
+      const res = await api.listFaculties({ semesterId });
       setFaculties(res.faculties ?? []);
       if (res.faculties?.length) {
         setNewFacultyId((prev) =>
           res.faculties.some((f) => f.facultyId === prev) ? prev : res.faculties[0].facultyId
         );
+      } else {
+        setNewFacultyId('');
       }
     } catch {
       // Non-fatal if faculties fail independently
     }
-  }, []);
+  }, [semesterId]);
 
   useEffect(() => {
     void loadFaculties();
@@ -153,6 +155,7 @@ export function StudentRecordsPage() {
     setError(null);
     try {
       const res = await api.commitRosterImport({
+        semesterId,
         facultyId: newFacultyId || undefined,
         entries: [
           {
@@ -192,6 +195,7 @@ export function StudentRecordsPage() {
     setError(null);
     try {
       const res = await api.removeStudents({
+        semesterId,
         registrationNumber: pendingRemoveRegNo,
         removeAttendance: removeAttendanceToo,
       });
@@ -277,7 +281,7 @@ export function StudentRecordsPage() {
               }}
               className="input-field w-auto py-2 text-xs font-medium"
             >
-              <option value="all">All Faculties ({faculties.length || 8})</option>
+              <option value="all">All Faculties</option>
               {faculties.map((fac) => (
                 <option key={fac.facultyId} value={fac.facultyId}>
                   {fac.facultyName} ({fac.studentCount ?? 0})
@@ -290,6 +294,7 @@ export function StudentRecordsPage() {
               value={semesterId}
               onChange={(e) => {
                 setSemesterId(e.target.value);
+                setFacultyFilter('all');
                 setCursorStack([undefined]);
               }}
               className="input-field w-auto py-2 text-xs"

@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type {
   AuditLogEntry,
   FacultyRecord,
   RosterImportPreview,
   RosterImportResult,
+  SemesterRecord,
   StudentRosterEntry,
 } from '@shared/types';
 import {
@@ -15,6 +17,7 @@ import {
 import { AlertBanner } from '@/components/common/AlertBanner';
 import { EmptyState } from '@/components/common/EmptyState';
 import {
+  IconArrowRight,
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
@@ -42,11 +45,18 @@ interface ParsedRosterRow {
 }
 
 export function ImportRosterPage() {
+  // Step 1: Semester Selection State (always opens on Semester List first)
+  const [semesters, setSemesters] = useState<SemesterRecord[]>([]);
+  const [activeSemesterId, setActiveSemesterId] = useState<string>('fall_2026_27');
+  const [loadingSemesters, setLoadingSemesters] = useState(true);
+  const [selectedSemesterId, setSelectedSemesterId] = useState<string | null>(null);
+
+  // Step 2: Semester-scoped Faculties & Roster State
   const [faculties, setFaculties] = useState<FacultyRecord[]>([]);
   const [roster, setRoster] = useState<StudentRosterEntry[]>([]);
   const [totalRosterCount, setTotalRosterCount] = useState(0);
   const [importHistory, setImportHistory] = useState<AuditLogEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
 
   // Directory filters & pagination
   const [directoryFacultyId, setDirectoryFacultyId] = useState<string>('all');
@@ -57,9 +67,9 @@ export function ImportRosterPage() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
 
-  // Bulk CSV upload state (targeted to one of the 8 faculties or per-row column)
-  const [uploadFacultyId, setUploadFacultyId] = useState<string>('faculty_1');
-  const [csvFileName, setCsvFileName] = useState('');
+  // Bulk Excel upload state
+  const [uploadFacultyId, setUploadFacultyId] = useState<string>('');
+  const [excelFileName, setExcelFileName] = useState('');
   const [parsedEntries, setParsedEntries] = useState<ParsedRosterRow[]>([]);
   const [allowOverwriteLinked, setAllowOverwriteLinked] = useState(false);
 
@@ -74,7 +84,7 @@ export function ImportRosterPage() {
   const [manualName, setManualName] = useState('');
   const [manualDept, setManualDept] = useState(''); // School
   const [manualEmail, setManualEmail] = useState('');
-  const [manualFacultyId, setManualFacultyId] = useState('faculty_1');
+  const [manualFacultyId, setManualFacultyId] = useState('');
   const [savingSingle, setSavingSingle] = useState(false);
 
   // Edit / Create Faculty modal state
@@ -101,6 +111,26 @@ export function ImportRosterPage() {
   const currentCursor = cursorStack[cursorStack.length - 1];
   const currentPage = cursorStack.length;
 
+  const selectedSemester = semesters.find((s) => s.semesterId === selectedSemesterId) ?? null;
+
+  const loadSemesters = useCallback(async () => {
+    setLoadingSemesters(true);
+    setError(null);
+    try {
+      const res = await api.listSemesters();
+      setSemesters(res.semesters ?? []);
+      setActiveSemesterId(res.activeSemesterId || 'fall_2026_27');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load semesters.');
+    } finally {
+      setLoadingSemesters(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSemesters();
+  }, [loadSemesters]);
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(search.trim());
@@ -109,11 +139,30 @@ export function ImportRosterPage() {
     return () => window.clearTimeout(timer);
   }, [search]);
 
+  const handleOpenSemester = (semId: string) => {
+    setSelectedSemesterId(semId);
+    setDirectoryFacultyId('all');
+    setSearch('');
+    setDebouncedSearch('');
+    setCursorStack([undefined]);
+    setPreview(null);
+    setImportResult(null);
+    setStatusMessage(null);
+    setError(null);
+    setParsedEntries([]);
+    setExcelFileName('');
+    setSelectedRegNos(new Set());
+    setUploadFacultyId('');
+    setManualFacultyId('');
+  };
+
   const loadRoster = useCallback(async () => {
+    if (!selectedSemesterId) return;
     setLoading(true);
     setError(null);
     try {
       const res = await api.listRoster({
+        semesterId: selectedSemesterId,
         search: debouncedSearch || undefined,
         facultyId: directoryFacultyId !== 'all' ? directoryFacultyId : undefined,
         pageSize,
@@ -129,30 +178,33 @@ export function ImportRosterPage() {
 
       if (res.faculties?.length) {
         setUploadFacultyId((prev) =>
-          prev === '' || res.faculties.some((f) => f.facultyId === prev)
-            ? prev
-            : res.faculties[0].facultyId
+          res.faculties.some((f) => f.facultyId === prev) ? prev : res.faculties[0].facultyId
         );
         setManualFacultyId((prev) =>
           res.faculties.some((f) => f.facultyId === prev) ? prev : res.faculties[0].facultyId
         );
+      } else {
+        setUploadFacultyId('');
+        setManualFacultyId('');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load student roster.');
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, directoryFacultyId, pageSize, currentCursor]);
+  }, [selectedSemesterId, debouncedSearch, directoryFacultyId, pageSize, currentCursor]);
 
   useEffect(() => {
-    void loadRoster();
-  }, [loadRoster]);
+    if (selectedSemesterId) {
+      void loadRoster();
+    }
+  }, [selectedSemesterId, loadRoster]);
 
   const openEditFacultyModal = (fac: FacultyRecord) => {
     setIsAddingFaculty(false);
     setEditingFaculty(fac);
     setFacNameInput(fac.facultyName);
-    setFacUnitInput(fac.unitName || `NSS Unit ${fac.slotNumber}`);
+    setFacUnitInput(fac.unitName || `Faculty ${fac.slotNumber}`);
     setFacDeptInput(fac.department || '');
     setFacEmailInput(fac.email || '');
   };
@@ -162,18 +214,19 @@ export function ImportRosterPage() {
     setIsAddingFaculty(true);
     const nextSlot = faculties.length + 1;
     setFacNameInput('');
-    setFacUnitInput(`NSS Unit ${nextSlot}`);
+    setFacUnitInput(`Faculty ${nextSlot}`);
     setFacDeptInput('');
     setFacEmailInput('');
   };
 
   const handleSaveFaculty = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!facNameInput.trim()) return;
+    if (!facNameInput.trim() || !selectedSemesterId) return;
     setSavingFaculty(true);
     setError(null);
     try {
       const res = await api.saveFaculty({
+        semesterId: selectedSemesterId,
         facultyId: editingFaculty?.facultyId,
         slotNumber: editingFaculty?.slotNumber ?? faculties.length + 1,
         facultyName: facNameInput.trim(),
@@ -185,7 +238,7 @@ export function ImportRosterPage() {
       setStatusMessage(res.message);
       setEditingFaculty(null);
       setIsAddingFaculty(false);
-      await loadRoster();
+      await Promise.all([loadRoster(), loadSemesters()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save faculty details.');
     } finally {
@@ -208,18 +261,20 @@ export function ImportRosterPage() {
     setError(null);
 
     if (!file) {
-      setCsvFileName('');
+      setExcelFileName('');
       setParsedEntries([]);
       return;
     }
 
     const lowerName = file.name.toLowerCase();
     if (!lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls')) {
-      setError('Please upload an Excel workbook (.xlsx or .xls) with columns: Programme, Register No, Name, School.');
+      setError(
+        'Please upload an Excel workbook (.xlsx or .xls) with columns: Programme, Register No, Name, School.'
+      );
       return;
     }
 
-    setCsvFileName(file.name);
+    setExcelFileName(file.name);
 
     try {
       const { headers, rows } = await parseExcelFile(file);
@@ -244,7 +299,8 @@ export function ImportRosterPage() {
         (h) => h === 'email' || h === 'institutional email' || h === 'vit email'
       );
       const facCol = headers.find(
-        (h) => h === 'faculty name' || h === 'faculty' || h === 'nss faculty' || h === 'faculty id'
+        (h) =>
+          h === 'faculty name' || h === 'faculty' || h === 'nss faculty' || h === 'faculty id'
       );
 
       if (!regCol) {
@@ -274,12 +330,15 @@ export function ImportRosterPage() {
 
       setParsedEntries(entries);
     } catch (err) {
-      setError(`Failed to read Excel file: ${err instanceof Error ? err.message : 'Invalid workbook'}`);
+      setError(
+        `Failed to read Excel file: ${err instanceof Error ? err.message : 'Invalid workbook'}`
+      );
       setParsedEntries([]);
     }
   };
 
   const handlePreviewImport = async () => {
+    if (!selectedSemesterId) return;
     if (parsedEntries.length === 0) {
       setError('Please upload a student roster Excel (.xlsx) file first.');
       return;
@@ -289,6 +348,7 @@ export function ImportRosterPage() {
     setImportResult(null);
     try {
       const res = await api.previewRosterImport({
+        semesterId: selectedSemesterId,
         facultyId: uploadFacultyId || undefined,
         entries: parsedEntries,
         allowOverwriteLinked,
@@ -302,11 +362,12 @@ export function ImportRosterPage() {
   };
 
   const handleCommitImport = async () => {
-    if (parsedEntries.length === 0) return;
+    if (!selectedSemesterId || parsedEntries.length === 0) return;
     setImporting(true);
     setError(null);
     try {
       const res = await api.commitRosterImport({
+        semesterId: selectedSemesterId,
         facultyId: uploadFacultyId || undefined,
         entries: parsedEntries,
         allowOverwriteLinked,
@@ -314,7 +375,7 @@ export function ImportRosterPage() {
       setImportResult(res);
       setPreview(null);
       setParsedEntries([]);
-      setCsvFileName('');
+      setExcelFileName('');
       setCursorStack([undefined]);
       await loadRoster();
     } catch (err) {
@@ -326,6 +387,7 @@ export function ImportRosterPage() {
 
   const handleSingleStudentAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedSemesterId) return;
     const regNo = normalizeRegistrationNumber(manualRegNo);
     const email = normalizeEmail(manualEmail);
 
@@ -345,6 +407,7 @@ export function ImportRosterPage() {
 
     try {
       const res = await api.commitRosterImport({
+        semesterId: selectedSemesterId,
         facultyId: manualFacultyId || undefined,
         entries: [
           {
@@ -377,10 +440,15 @@ export function ImportRosterPage() {
   };
 
   const handleReassignFaculty = async (registrationNumber: string, newFacultyId: string) => {
+    if (!selectedSemesterId) return;
     setReassigningRegNo(registrationNumber);
     setError(null);
     try {
-      const res = await api.updateStudentFaculty(registrationNumber, newFacultyId);
+      const res = await api.updateStudentFaculty(
+        registrationNumber,
+        newFacultyId,
+        selectedSemesterId
+      );
       setStatusMessage(res.message);
       await loadRoster();
     } catch (err) {
@@ -391,11 +459,12 @@ export function ImportRosterPage() {
   };
 
   const handleConfirmRemoval = async () => {
-    if (pendingRemovalRegNos.length === 0) return;
+    if (!selectedSemesterId || pendingRemovalRegNos.length === 0) return;
     setRemoving(true);
     setError(null);
     try {
       const res = await api.removeStudents({
+        semesterId: selectedSemesterId,
         registrationNumbers: pendingRemovalRegNos,
         removeAttendance: removeAttendanceToo,
       });
@@ -449,17 +518,168 @@ export function ImportRosterPage() {
     0
   );
 
+  // =========================================================================
+  // VIEW 1: Semester List (always displayed first on entering Faculties & Roster)
+  // =========================================================================
+  if (!selectedSemesterId) {
+    return (
+      <AdminLayout>
+        <div className="space-y-6">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight text-ink">
+                Faculties &amp; Student Roster
+              </h1>
+              <p className="mt-1 text-sm text-subtle">
+                Select a semester below to view and manage its NSS faculties and student roster.
+              </p>
+            </div>
+            <Link to="/admin/semesters" className="btn-secondary text-xs">
+              <IconPlus className="h-3.5 w-3.5" />
+              Create / Manage Semesters
+            </Link>
+          </div>
+
+          {error && <AlertBanner variant="error" message={error} onDismiss={() => setError(null)} />}
+
+          {loadingSemesters ? (
+            <div className="card">
+              <LoadingScreen fullPage={false} message="Loading semesters…" />
+            </div>
+          ) : semesters.length === 0 ? (
+            <div className="card p-6">
+              <EmptyState
+                title="No semesters found"
+                description="Create an academic semester first to configure its faculties and student roster."
+                action={
+                  <Link to="/admin/semesters" className="btn-primary text-xs">
+                    Go to Semesters
+                  </Link>
+                }
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {semesters.map((sem) => {
+                const isActive = sem.semesterId === activeSemesterId;
+                return (
+                  <div
+                    key={sem.semesterId}
+                    className={`card flex flex-col justify-between p-5 transition-all hover:border-forest/50 ${
+                      isActive ? 'ring-1 ring-forest/20' : ''
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-subtle">
+                            Academic Year {sem.academicYear}
+                          </p>
+                          <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-ink">
+                            {sem.semesterName}
+                          </h2>
+                        </div>
+                        {isActive ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sage-border bg-sage px-2 py-0.5 text-xs font-medium text-forest-dark">
+                            <IconCheck className="h-3 w-3 text-forest" />
+                            Active
+                          </span>
+                        ) : (
+                          <span className="shrink-0 rounded-md border border-line bg-canvas px-2 py-0.5 text-xs font-medium text-muted">
+                            {sem.status}
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="mt-2 text-xs text-muted">
+                        {sem.startDate} → {sem.endDate}
+                      </p>
+
+                      <div className="mt-4 grid grid-cols-2 gap-2.5">
+                        <div className="rounded-lg border border-line bg-canvas px-3 py-2.5">
+                          <p className="text-[11px] text-subtle">NSS Faculties</p>
+                          <p className="mt-0.5 text-lg font-semibold text-forest-dark">
+                            {sem.facultyCount ?? 8}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-line bg-canvas px-3 py-2.5">
+                          <p className="text-[11px] text-subtle">Published Events</p>
+                          <p className="mt-0.5 text-lg font-semibold text-ink">
+                            {sem.eligibleEventCount ?? 0}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSemester(sem.semesterId)}
+                      className="btn-primary mt-5 w-full justify-between text-xs"
+                    >
+                      <span>Open Faculties &amp; Roster</span>
+                      <IconArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </AdminLayout>
+    );
+  }
+
+  // =========================================================================
+  // VIEW 2: Selected Semester Faculties & Student Roster Workspace
+  // =========================================================================
+  const semesterTitle = selectedSemester?.semesterName ?? selectedSemesterId;
+
   return (
     <AdminLayout>
       <div className="space-y-6">
+        {/* Top Semester Navigation Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setSelectedSemesterId(null)}
+            className="btn-secondary px-3 py-1.5 text-xs"
+          >
+            <IconChevronLeft className="h-3.5 w-3.5" />
+            All Semesters
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="switchRosterSemester" className="text-xs text-subtle">
+              Semester:
+            </label>
+            <select
+              id="switchRosterSemester"
+              value={selectedSemesterId}
+              onChange={(e) => handleOpenSemester(e.target.value)}
+              className="input-field w-auto py-1.5 text-xs font-medium"
+            >
+              {semesters.map((sem) => (
+                <option key={sem.semesterId} value={sem.semesterId}>
+                  {sem.semesterName} {sem.semesterId === activeSemesterId ? '(Active)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-ink">
-              Faculties &amp; Student Roster
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-semibold tracking-tight text-ink">
+                Faculties &amp; Student Roster
+              </h1>
+              <span className="rounded-md border border-sage-border bg-sage px-2.5 py-0.5 text-xs font-semibold text-forest-dark">
+                {semesterTitle}
+              </span>
+            </div>
             <p className="mt-1 text-sm text-subtle">
-              Manage all {faculties.length || 8} NSS faculties, upload each faculty&apos;s student
-              dataset, and add or remove individual students. Assigned faculty names automatically
+              Manage NSS faculties for {semesterTitle}, upload each faculty&apos;s student Excel
+              workbook, and add or remove individual students. Assigned faculty names automatically
               appear on each student&apos;s attendance dashboard.
             </p>
           </div>
@@ -500,17 +720,15 @@ export function ImportRosterPage() {
           />
         )}
 
-        {/* Section 1: 8 NSS Faculties Cards */}
+        {/* Section 1: Semester-Wise NSS Faculties Cards */}
         <section className="space-y-3" aria-label="NSS Faculties">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-ink">
-                NSS Faculties ({faculties.length || 8} Units)
-              </h2>
+              <h2 className="text-base font-semibold text-ink">NSS Faculties</h2>
               <p className="text-xs text-subtle">
                 Edit each faculty&apos;s name and select any faculty to upload or inspect its
-                student list ({totalStudentsAcrossFaculties.toLocaleString()} assigned across
-                faculties).
+                student list ({totalStudentsAcrossFaculties.toLocaleString()} assigned across{' '}
+                {faculties.length} {faculties.length === 1 ? 'faculty' : 'faculties'}).
               </p>
             </div>
             {directoryFacultyId !== 'all' && (
@@ -527,65 +745,90 @@ export function ImportRosterPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {faculties.map((fac) => {
-              const isFocused = directoryFacultyId === fac.facultyId;
-              return (
-                <div
-                  key={fac.facultyId}
-                  className={`rounded-xl border bg-surface p-4 transition-all ${
-                    isFocused
-                      ? 'border-forest ring-1 ring-forest/30'
-                      : 'border-line hover:border-forest/40'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-forest">
-                        {fac.unitName || `NSS Unit ${fac.slotNumber}`}
-                      </p>
-                      <h3
-                        className="mt-0.5 truncate text-sm font-semibold text-ink"
-                        title={fac.facultyName}
-                      >
-                        {fac.facultyName}
-                      </h3>
-                      {fac.department && (
-                        <p className="truncate text-[11px] text-subtle">{fac.department}</p>
-                      )}
+          {loading && faculties.length === 0 ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="card h-28 animate-pulse bg-surface p-4" />
+              ))}
+            </div>
+          ) : faculties.length === 0 ? (
+            <div className="card p-6">
+              <EmptyState
+                title="No faculties configured for this semester yet"
+                description="Add a faculty below or update the faculty count in Semester Management."
+                action={
+                  <button
+                    type="button"
+                    onClick={openAddFacultyModal}
+                    className="btn-primary text-xs"
+                  >
+                    <IconPlus className="h-3.5 w-3.5" />
+                    Add Faculty
+                  </button>
+                }
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {faculties.map((fac) => {
+                const isFocused = directoryFacultyId === fac.facultyId;
+                return (
+                  <div
+                    key={fac.facultyId}
+                    className={`rounded-xl border bg-surface p-4 transition-all ${
+                      isFocused
+                        ? 'border-forest ring-1 ring-forest/30'
+                        : 'border-line hover:border-forest/40'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-forest">
+                          Faculty {fac.slotNumber}
+                        </p>
+                        <h3
+                          className="mt-0.5 truncate text-sm font-semibold text-ink"
+                          title={fac.facultyName}
+                        >
+                          {fac.facultyName}
+                        </h3>
+                        {fac.department && (
+                          <p className="truncate text-[11px] text-subtle">{fac.department}</p>
+                        )}
+                      </div>
+                      <span className="shrink-0 rounded-md border border-sage-border bg-sage px-2 py-0.5 text-xs font-semibold text-forest-dark">
+                        {(fac.studentCount ?? 0).toLocaleString()}
+                      </span>
                     </div>
-                    <span className="shrink-0 rounded-md border border-sage-border bg-sage px-2 py-0.5 text-xs font-semibold text-forest-dark">
-                      {(fac.studentCount ?? 0).toLocaleString()}
-                    </span>
-                  </div>
 
-                  <div className="mt-3.5 flex items-center gap-2 border-t border-line pt-3">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectFacultyDataset(fac.facultyId)}
-                      className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                        isFocused
-                          ? 'bg-forest text-white'
-                          : 'border border-line bg-canvas text-ink hover:bg-sage hover:text-forest-dark'
-                      }`}
-                    >
-                      {isFocused ? 'Selected' : 'Manage List'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditFacultyModal(fac)}
-                      className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-canvas hover:text-ink"
-                    >
-                      Edit
-                    </button>
+                    <div className="mt-3.5 flex items-center gap-2 border-t border-line pt-3">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectFacultyDataset(fac.facultyId)}
+                        className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                          isFocused
+                            ? 'bg-forest text-white'
+                            : 'border border-line bg-canvas text-ink hover:bg-sage hover:text-forest-dark'
+                        }`}
+                      >
+                        {isFocused ? 'Selected' : 'Manage List'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditFacultyModal(fac)}
+                        className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-canvas hover:text-ink"
+                      >
+                        Edit
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
-        {/* Section 2: Bulk Excel Upload (per-faculty dataset) + Add Individual Student */}
+        {/* Section 2: Bulk Excel Upload + Add Individual Student */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Bulk Excel Import */}
           <div className="card-padded space-y-4 lg:col-span-7">
@@ -595,7 +838,7 @@ export function ImportRosterPage() {
                   Upload Faculty Student List (Excel .xlsx)
                 </h2>
                 <p className="mt-0.5 text-xs text-subtle">
-                  Upload each faculty&apos;s Excel workbook (8 datasets) containing{' '}
+                  Upload each faculty&apos;s Excel workbook for {semesterTitle} containing{' '}
                   <code className="font-mono text-ink">Programme, Register No, Name, School</code>.
                 </p>
               </div>
@@ -616,7 +859,7 @@ export function ImportRosterPage() {
               >
                 {faculties.map((fac) => (
                   <option key={fac.facultyId} value={fac.facultyId}>
-                    {fac.unitName || `Unit ${fac.slotNumber}`} — {fac.facultyName} (
+                    Faculty {fac.slotNumber} — {fac.facultyName} (
                     {(fac.studentCount ?? 0).toLocaleString()} students)
                   </option>
                 ))}
@@ -629,7 +872,7 @@ export function ImportRosterPage() {
             >
               <IconUpload className="h-6 w-6 text-forest" />
               <p className="mt-2.5 text-sm font-medium text-ink">
-                {csvFileName ||
+                {excelFileName ||
                   (selectedUploadFaculty
                     ? `Select Excel (.xlsx) student list for ${selectedUploadFaculty.facultyName}`
                     : 'Select student roster Excel workbook (.xlsx / .xls)')}
@@ -651,7 +894,7 @@ export function ImportRosterPage() {
 
             {parsedEntries.length > 0 && (
               <p className="text-xs font-medium text-forest">
-                Loaded {parsedEntries.length.toLocaleString()} rows from {csvFileName}
+                Loaded {parsedEntries.length.toLocaleString()} rows from {excelFileName}
                 {selectedUploadFaculty ? ` → ${selectedUploadFaculty.facultyName}` : ''}.
               </p>
             )}
@@ -693,7 +936,7 @@ export function ImportRosterPage() {
           <div className="card-padded lg:col-span-5">
             <h2 className="text-base font-semibold text-ink">Add Individual Student</h2>
             <p className="mt-1 text-xs text-subtle">
-              Add a student directly to the roster and assign their NSS faculty.
+              Add a student directly to {semesterTitle} and assign their NSS faculty.
             </p>
 
             <form onSubmit={handleSingleStudentAdd} className="mt-4 space-y-3">
@@ -770,7 +1013,7 @@ export function ImportRosterPage() {
                 >
                   {faculties.map((fac) => (
                     <option key={fac.facultyId} value={fac.facultyId}>
-                      {fac.unitName || `Unit ${fac.slotNumber}`} — {fac.facultyName}
+                      Faculty {fac.slotNumber} — {fac.facultyName}
                     </option>
                   ))}
                 </select>
@@ -801,7 +1044,7 @@ export function ImportRosterPage() {
         {preview && (
           <div className="card-padded space-y-4">
             <h2 className="text-base font-semibold text-ink">
-              Roster Import Preview
+              Roster Import Preview ({semesterTitle})
               {selectedUploadFaculty ? ` · ${selectedUploadFaculty.facultyName}` : ''}
             </h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -809,7 +1052,11 @@ export function ImportRosterPage() {
                 { label: 'Submitted', val: preview.totalSubmitted, tone: 'text-ink' },
                 { label: 'New Students', val: preview.newCount, tone: 'text-forest' },
                 { label: 'Updates', val: preview.updateCount, tone: 'text-ink' },
-                { label: 'Protected Linked', val: preview.protectedLinkedCount, tone: 'text-warning' },
+                {
+                  label: 'Protected Linked',
+                  val: preview.protectedLinkedCount,
+                  tone: 'text-warning',
+                },
                 { label: 'Rejected', val: preview.rejectedCount, tone: 'text-danger' },
               ].map((s) => (
                 <div key={s.label} className="rounded-lg border border-line bg-canvas p-3">
@@ -887,7 +1134,8 @@ export function ImportRosterPage() {
                     Authorized Roster ({totalRosterCount.toLocaleString()})
                   </h2>
                   <p className="text-xs text-subtle">
-                    Filter by faculty, reassign faculty, or remove students from the roster.
+                    Showing students enrolled in {semesterTitle}. Filter by faculty, reassign
+                    faculty, or remove students.
                   </p>
                 </div>
                 {selectedRegNos.size > 0 && (
@@ -911,7 +1159,7 @@ export function ImportRosterPage() {
                   }}
                   className="input-field w-auto py-1.5 text-xs font-medium"
                 >
-                  <option value="all">All Faculties ({faculties.length || 8})</option>
+                  <option value="all">All Faculties</option>
                   {faculties.map((fac) => (
                     <option key={fac.facultyId} value={fac.facultyId}>
                       {fac.facultyName} ({fac.studentCount ?? 0})
@@ -954,7 +1202,7 @@ export function ImportRosterPage() {
                   description={
                     directoryFacultyId !== 'all'
                       ? 'Upload an Excel (.xlsx) student list for this faculty or add students individually above.'
-                      : 'Upload an Excel (.xlsx) file or add students individually to populate the authorized roster.'
+                      : `Upload an Excel (.xlsx) file or add students individually to populate the ${semesterTitle} roster.`
                   }
                 />
               </div>
@@ -1092,7 +1340,9 @@ export function ImportRosterPage() {
               <h2 className="text-sm font-semibold text-ink">Import History</h2>
             </div>
             {importHistory.length === 0 ? (
-              <p className="p-5 text-xs text-subtle">No roster imports recorded yet.</p>
+              <p className="p-5 text-xs text-subtle">
+                No roster imports recorded for {semesterTitle} yet.
+              </p>
             ) : (
               <div className="max-h-96 divide-y divide-line overflow-y-auto">
                 {importHistory.map((log) => (
@@ -1118,8 +1368,8 @@ export function ImportRosterPage() {
         }}
         title={
           editingFaculty
-            ? `Edit ${editingFaculty.unitName || `Faculty ${editingFaculty.slotNumber}`}`
-            : 'Add NSS Faculty'
+            ? `Edit Faculty ${editingFaculty.slotNumber} (${semesterTitle})`
+            : `Add NSS Faculty (${semesterTitle})`
         }
         subtitle="Renaming a faculty automatically updates the faculty name shown on all assigned students' attendance dashboards."
       >
@@ -1142,12 +1392,12 @@ export function ImportRosterPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="facUnitInput" className="label-text text-xs">
-                Unit / Slot Label
+                Faculty Label
               </label>
               <input
                 id="facUnitInput"
                 type="text"
-                placeholder="e.g., NSS Unit 1"
+                placeholder="e.g., Faculty 1"
                 value={facUnitInput}
                 onChange={(e) => setFacUnitInput(e.target.value)}
                 className="input-field py-2 text-xs"
@@ -1215,7 +1465,7 @@ export function ImportRosterPage() {
             ? `Remove ${pendingRemovalRegNos[0]}?`
             : `Remove ${pendingRemovalRegNos.length} Selected Students?`
         }
-        subtitle="Removed students are unlinked from the authorized NSS roster and can no longer access the portal unless re-added."
+        subtitle={`Removes selected students from ${semesterTitle}. Historical data in other semesters is preserved.`}
       >
         <div className="space-y-4">
           {pendingRemovalRegNos.length > 1 && (
@@ -1232,10 +1482,10 @@ export function ImportRosterPage() {
               className="mt-0.5 h-4 w-4 rounded border-danger-border text-danger focus:ring-danger"
             />
             <span>
-              <strong>Also delete attendance records:</strong> Permanently remove past event
-              attendance entries for{' '}
-              {pendingRemovalRegNos.length === 1 ? 'this student' : 'these students'} and adjust
-              event attendance counts. Leave unchecked to keep historical attendance audit records.
+              <strong>Also delete attendance records for {semesterTitle}:</strong> Permanently
+              remove event attendance entries for{' '}
+              {pendingRemovalRegNos.length === 1 ? 'this student' : 'these students'} in{' '}
+              {semesterTitle} and adjust event counts.
             </span>
           </label>
 

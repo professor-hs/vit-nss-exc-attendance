@@ -1,14 +1,17 @@
 import type { Handler } from '@netlify/functions';
 import { FieldValue } from 'firebase-admin/firestore';
-import type {
-  AttendanceRecord,
-  AuditLogEntry,
-  RosterImportPreview,
-  RosterImportResult,
-  RosterRejectionItem,
-  StudentRosterEntry,
+import {
+  DEFAULT_SEMESTER_ID,
+  type AttendanceRecord,
+  type AuditLogEntry,
+  type RosterImportPreview,
+  type RosterImportResult,
+  type RosterRejectionItem,
+  type StudentRosterEntry,
+  type StudentSummaryDoc,
 } from '../../shared/types';
 import {
+  buildStudentSummaryDocId,
   chunkArray,
   isValidVitRegistrationNumber,
   isValidVitStudentEmail,
@@ -49,6 +52,7 @@ interface RosterEntryInput {
 
 interface RosterPostRequest {
   action?: 'import' | 'unlink' | 'remove' | 'update_faculty';
+  semesterId?: string;
   registrationNumber?: string;
   registrationNumbers?: string[];
   removeAttendance?: boolean;
@@ -61,6 +65,19 @@ interface RosterPostRequest {
 const MAX_ROSTER_IMPORT = 15_000;
 const BATCH_LIMIT = 400;
 
+function belongsToFallRoster(entry: StudentRosterEntry): boolean {
+  if (!entry.semesterId || entry.semesterId === DEFAULT_SEMESTER_ID) {
+    return true;
+  }
+  if (entry.semesterFaculties?.[DEFAULT_SEMESTER_ID]) {
+    return true;
+  }
+  if (Array.isArray(entry.semesterIds) && entry.semesterIds.includes(DEFAULT_SEMESTER_ID)) {
+    return true;
+  }
+  return false;
+}
+
 export const handler: Handler = async (event) => {
   try {
     requireMethod(event, ['GET', 'POST']);
@@ -70,8 +87,13 @@ export const handler: Handler = async (event) => {
     });
     const db = getAdminDb();
 
-    // Cursor-paginated Roster listing (pageSize 25–50) + `.count()` total + optional facultyId filter
+    // Cursor-paginated Roster listing scoped to semesterId + facultyId
     if (event.httpMethod === 'GET') {
+      const policy = await getAttendancePolicy();
+      const semesterId =
+        (event.queryStringParameters?.semesterId ?? '').trim().toLowerCase() ||
+        policy.activeSemesterId ||
+        DEFAULT_SEMESTER_ID;
       const search = (event.queryStringParameters?.search ?? '').trim();
       const facultyId = (event.queryStringParameters?.facultyId ?? '').trim().toLowerCase();
       const pageSize = Math.min(
@@ -79,55 +101,166 @@ export const handler: Handler = async (event) => {
         Math.max(10, Number(event.queryStringParameters?.pageSize ?? '25') || 25)
       );
       const cursorValues = decodeCursor(event.queryStringParameters?.cursor);
+      const isEmailSearch = search.includes('@');
 
-      let rosterQuery: FirebaseFirestore.Query = db.collection('studentRoster');
-      if (facultyId && facultyId !== 'all') {
-        rosterQuery = rosterQuery.where('facultyId', '==', facultyId);
+      const [historySnap, faculties] = await Promise.all([
+        db
+          .collection('auditLogs')
+          .where('action', '==', 'ROSTER_IMPORTED')
+          .orderBy('timestamp', 'desc')
+          .limit(30)
+          .get(),
+        listFacultiesWithCounts(semesterId),
+      ]);
+
+      const importHistory: AuditLogEntry[] = historySnap.docs
+        .map((doc) => ({
+          ...(doc.data() as AuditLogEntry),
+          logId: doc.id,
+        }))
+        .filter((log) =>
+          log.semesterId
+            ? log.semesterId.trim().toLowerCase() === semesterId
+            : semesterId === DEFAULT_SEMESTER_ID
+        )
+        .slice(0, 15);
+
+      // Fall Semester (default): query `studentRoster` directly so 100% of existing Fall data is preserved
+      if (semesterId === DEFAULT_SEMESTER_ID) {
+        let rosterQuery: FirebaseFirestore.Query = db.collection('studentRoster');
+        if (facultyId && facultyId !== 'all') {
+          rosterQuery = rosterQuery.where('facultyId', '==', facultyId);
+        }
+
+        if (search) {
+          if (isEmailSearch) {
+            const lower = search.toLowerCase();
+            rosterQuery = rosterQuery
+              .where('email', '>=', lower)
+              .where('email', '<=', `${lower}\uf8ff`)
+              .orderBy('email', 'asc');
+          } else {
+            const upper = normalizeRegistrationNumber(search);
+            rosterQuery = rosterQuery
+              .where('registrationNumber', '>=', upper)
+              .where('registrationNumber', '<=', `${upper}\uf8ff`)
+              .orderBy('registrationNumber', 'asc');
+          }
+        } else {
+          rosterQuery = rosterQuery.orderBy('registrationNumber', 'asc');
+        }
+
+        const countSnap = await rosterQuery.count().get();
+        let totalCount = countSnap.data().count;
+
+        if ((!facultyId || facultyId === 'all') && !search) {
+          try {
+            const otherSemSnap = await db
+              .collection('studentRoster')
+              .where('semesterId', '!=', DEFAULT_SEMESTER_ID)
+              .count()
+              .get();
+            totalCount = Math.max(0, totalCount - otherSemSnap.data().count);
+          } catch {
+            // Non-fatal fallback
+          }
+        }
+
+        if (cursorValues && cursorValues.length === 1) {
+          rosterQuery = rosterQuery.startAfter(cursorValues[0]);
+        }
+
+        const rosterSnap = await rosterQuery.limit(pageSize + 1).get();
+        const hasMore = rosterSnap.docs.length > pageSize;
+        const pageDocs = hasMore ? rosterSnap.docs.slice(0, pageSize) : rosterSnap.docs;
+
+        const roster: StudentRosterEntry[] = pageDocs
+          .map((doc) => {
+            const data = doc.data() as StudentRosterEntry;
+            const fallFac = data.semesterFaculties?.[DEFAULT_SEMESTER_ID];
+            return {
+              ...data,
+              registrationNumber: doc.id,
+              facultyId: fallFac?.facultyId ?? data.facultyId ?? '',
+              facultyName: fallFac?.facultyName ?? data.facultyName ?? '',
+            };
+          })
+          .filter((entry) => belongsToFallRoster(entry));
+
+        const lastDoc = pageDocs[pageDocs.length - 1];
+        const lastRaw = lastDoc ? (lastDoc.data() as StudentRosterEntry) : null;
+        const nextCursor =
+          hasMore && lastDoc
+            ? encodeCursor([isEmailSearch ? (lastRaw?.email ?? '') : lastDoc.id])
+            : null;
+
+        return jsonResponse(200, {
+          roster,
+          faculties,
+          semesterId,
+          totalCount,
+          pageSize,
+          nextCursor,
+          hasMore,
+          importHistory,
+        });
       }
 
-      const isEmailSearch = search.includes('@');
+      // Non-Fall Semesters: query indexed `studentSummaries` scoped cleanly to this semesterId
+      let sumQuery: FirebaseFirestore.Query = db
+        .collection('studentSummaries')
+        .where('semesterId', '==', semesterId);
+
+      if (facultyId && facultyId !== 'all') {
+        sumQuery = sumQuery.where('facultyId', '==', facultyId);
+      }
 
       if (search) {
         if (isEmailSearch) {
           const lower = search.toLowerCase();
-          rosterQuery = rosterQuery
+          sumQuery = sumQuery
             .where('email', '>=', lower)
             .where('email', '<=', `${lower}\uf8ff`)
             .orderBy('email', 'asc');
         } else {
           const upper = normalizeRegistrationNumber(search);
-          rosterQuery = rosterQuery
+          sumQuery = sumQuery
             .where('registrationNumber', '>=', upper)
             .where('registrationNumber', '<=', `${upper}\uf8ff`)
             .orderBy('registrationNumber', 'asc');
         }
       } else {
-        rosterQuery = rosterQuery.orderBy('registrationNumber', 'asc');
+        sumQuery = sumQuery.orderBy('registrationNumber', 'asc');
       }
 
-      const [countSnap, historySnap, faculties] = await Promise.all([
-        rosterQuery.count().get(),
-        db
-          .collection('auditLogs')
-          .where('action', '==', 'ROSTER_IMPORTED')
-          .orderBy('timestamp', 'desc')
-          .limit(15)
-          .get(),
-        listFacultiesWithCounts(),
-      ]);
-
+      const countSnap = await sumQuery.count().get();
       if (cursorValues && cursorValues.length === 1) {
-        rosterQuery = rosterQuery.startAfter(cursorValues[0]);
+        sumQuery = sumQuery.startAfter(cursorValues[0]);
       }
 
-      const rosterSnap = await rosterQuery.limit(pageSize + 1).get();
-      const hasMore = rosterSnap.docs.length > pageSize;
-      const pageDocs = hasMore ? rosterSnap.docs.slice(0, pageSize) : rosterSnap.docs;
+      const sumSnap = await sumQuery.limit(pageSize + 1).get();
+      const hasMore = sumSnap.docs.length > pageSize;
+      const pageDocs = hasMore ? sumSnap.docs.slice(0, pageSize) : sumSnap.docs;
 
-      const roster: StudentRosterEntry[] = pageDocs.map((doc) => ({
-        ...(doc.data() as StudentRosterEntry),
-        registrationNumber: doc.id,
-      }));
+      const roster: StudentRosterEntry[] = pageDocs.map((doc) => {
+        const s = doc.data() as StudentSummaryDoc;
+        return {
+          registrationNumber: s.registrationNumber,
+          studentName: s.studentName || '',
+          programme: s.programme || '',
+          email: s.email || '',
+          facultyId: s.facultyId || '',
+          facultyName: s.facultyName || '',
+          department: s.department || '',
+          academicYear: s.academicYear || '',
+          semesterId: s.semesterId,
+          isActive: s.isActive !== false,
+          linkedUid: s.linkedUid ?? null,
+          importedAt: s.lastUpdated || '',
+          importedBy: '',
+          updatedAt: s.lastUpdated || '',
+        };
+      });
 
       const lastItem = roster[roster.length - 1];
       const nextCursor =
@@ -135,14 +268,10 @@ export const handler: Handler = async (event) => {
           ? encodeCursor([isEmailSearch ? lastItem.email : lastItem.registrationNumber])
           : null;
 
-      const importHistory: AuditLogEntry[] = historySnap.docs.map((doc) => ({
-        ...(doc.data() as AuditLogEntry),
-        logId: doc.id,
-      }));
-
       return jsonResponse(200, {
         roster,
         faculties,
+        semesterId,
         totalCount: countSnap.data().count,
         pageSize,
         nextCursor,
@@ -212,7 +341,7 @@ export const handler: Handler = async (event) => {
     }
 
     // -------------------------------------------------------------------------
-    // Action 2: Reassign a student to another NSS Faculty
+    // Action 2: Reassign a student to another NSS Faculty (semester-scoped)
     // -------------------------------------------------------------------------
     if (body.action === 'update_faculty') {
       const regNo = normalizeRegistrationNumber(body.registrationNumber ?? '');
@@ -220,14 +349,23 @@ export const handler: Handler = async (event) => {
         throw new HttpError(400, 'Registration number is required.', 'MISSING_REG_NO');
       }
 
+      const policy = await getAttendancePolicy();
       const facultyId = (body.facultyId ?? '').trim().toLowerCase();
       let facultyName = '';
+      let targetSemesterId =
+        (body.semesterId ?? '').trim().toLowerCase() ||
+        policy.activeSemesterId ||
+        DEFAULT_SEMESTER_ID;
+
       if (facultyId) {
         const fac = await getFacultyById(facultyId);
         if (!fac) {
           throw new HttpError(404, 'Selected NSS faculty was not found.', 'FACULTY_NOT_FOUND');
         }
         facultyName = fac.facultyName;
+        if (!body.semesterId && fac.semesterId) {
+          targetSemesterId = fac.semesterId;
+        }
       }
 
       const rosterRef = db.collection('studentRoster').doc(regNo);
@@ -239,16 +377,39 @@ export const handler: Handler = async (event) => {
       const existing = rosterSnap.data() as StudentRosterEntry;
       const now = new Date().toISOString();
 
+      const nextSemesterFaculties: Record<string, { facultyId: string; facultyName: string }> = {
+        ...(existing.semesterFaculties ?? {}),
+      };
+      if (
+        existing.facultyId &&
+        (!existing.semesterId || existing.semesterId === DEFAULT_SEMESTER_ID) &&
+        !nextSemesterFaculties[DEFAULT_SEMESTER_ID]
+      ) {
+        nextSemesterFaculties[DEFAULT_SEMESTER_ID] = {
+          facultyId: existing.facultyId,
+          facultyName: existing.facultyName || '',
+        };
+      }
+      nextSemesterFaculties[targetSemesterId] = {
+        facultyId: facultyId || '',
+        facultyName,
+      };
+
+      const updateTopLevel =
+        targetSemesterId === DEFAULT_SEMESTER_ID ||
+        !existing.facultyId ||
+        existing.semesterId === targetSemesterId;
+
       await rosterRef.set(
         {
-          facultyId: facultyId || '',
-          facultyName,
+          ...(updateTopLevel ? { facultyId: facultyId || '', facultyName } : {}),
+          semesterFaculties: nextSemesterFaculties,
           updatedAt: now,
         },
         { merge: true }
       );
 
-      if (existing.linkedUid) {
+      if (existing.linkedUid && targetSemesterId === policy.activeSemesterId) {
         await db
           .collection('users')
           .doc(existing.linkedUid)
@@ -262,27 +423,24 @@ export const handler: Handler = async (event) => {
           );
       }
 
-      const summariesSnap = await db
+      const summaryDocRef = db
         .collection('studentSummaries')
-        .where('registrationNumber', '==', regNo)
-        .get();
-      for (const chunk of chunkArray(summariesSnap.docs, BATCH_LIMIT)) {
-        const batch = db.batch();
-        chunk.forEach((doc) => {
-          batch.update(doc.ref, {
-            facultyId: facultyId || '',
-            facultyName,
-            lastUpdated: now,
-          });
+        .doc(buildStudentSummaryDocId(targetSemesterId, regNo));
+      const summarySnap = await summaryDocRef.get();
+      if (summarySnap.exists) {
+        await summaryDocRef.update({
+          facultyId: facultyId || '',
+          facultyName,
+          lastUpdated: now,
         });
-        await batch.commit();
       }
 
       await recordAuditLog({
         action: 'FACULTY_UPDATED',
         performedBy: authCtx.uid,
         performedByEmail: authCtx.email,
-        description: `Assigned student ${regNo} to NSS Faculty: ${facultyName || 'Unassigned'}.`,
+        semesterId: targetSemesterId,
+        description: `Assigned student ${regNo} to NSS Faculty: ${facultyName || 'Unassigned'} (${targetSemesterId}).`,
         affectedRecords: 1,
       });
 
@@ -296,7 +454,7 @@ export const handler: Handler = async (event) => {
     }
 
     // -------------------------------------------------------------------------
-    // Action 3: Remove one or multiple students from the NSS roster
+    // Action 3: Remove one or multiple students from the semester roster
     // -------------------------------------------------------------------------
     if (body.action === 'remove') {
       const rawList = [
@@ -322,6 +480,12 @@ export const handler: Handler = async (event) => {
         );
       }
 
+      const policy = await getAttendancePolicy();
+      const targetSemesterId =
+        (body.semesterId ?? '').trim().toLowerCase() ||
+        policy.activeSemesterId ||
+        DEFAULT_SEMESTER_ID;
+
       const removeAttendance = body.removeAttendance === true;
       const existingMap = await fetchDocsInChunks<StudentRosterEntry>('studentRoster', regNos);
       const foundRegNos = regNos.filter((r) => existingMap.has(r));
@@ -331,43 +495,51 @@ export const handler: Handler = async (event) => {
       }
 
       const now = new Date().toISOString();
-      const linkedUids: string[] = [];
+
+      // Determine which students are enrolled in OTHER semesters so we NEVER delete their other-semester records
+      const otherSemesterMap = new Map<string, Set<string>>();
       foundRegNos.forEach((regNo) => {
         const entry = existingMap.get(regNo);
-        if (entry?.linkedUid) linkedUids.push(entry.linkedUid);
+        const others = new Set<string>();
+        if (entry?.semesterFaculties) {
+          Object.keys(entry.semesterFaculties).forEach((s) => {
+            if (s !== targetSemesterId) others.add(s);
+          });
+        }
+        if (Array.isArray(entry?.semesterIds)) {
+          entry.semesterIds.forEach((s) => {
+            if (s !== targetSemesterId) others.add(s);
+          });
+        }
+        if (
+          targetSemesterId !== DEFAULT_SEMESTER_ID &&
+          entry &&
+          (!entry.semesterId || entry.semesterId === DEFAULT_SEMESTER_ID)
+        ) {
+          others.add(DEFAULT_SEMESTER_ID);
+        }
+        otherSemesterMap.set(regNo, others);
       });
 
-      // 1. Delete studentRoster documents & unlink associated user accounts
-      for (const chunk of chunkArray(foundRegNos, Math.floor(BATCH_LIMIT / 2))) {
-        const batch = db.batch();
-        for (const regNo of chunk) {
-          batch.delete(db.collection('studentRoster').doc(regNo));
-          const linkedUid = existingMap.get(regNo)?.linkedUid;
-          if (linkedUid) {
-            batch.set(
-              db.collection('users').doc(linkedUid),
-              {
-                registrationNumber: null,
-                facultyId: null,
-                facultyName: '',
-                isVerified: false,
-                updatedAt: now,
-              },
-              { merge: true }
-            );
-          }
-        }
-        await batch.commit();
-      }
-
-      // 2. Delete all materialized studentSummaries for removed students
+      // 1. Delete `studentSummaries` ONLY for targetSemesterId (and inspect other summaries)
       let removedSummaries = 0;
       for (const regNoChunk of chunkArray(foundRegNos, 30)) {
         const sumSnap = await db
           .collection('studentSummaries')
           .where('registrationNumber', 'in', regNoChunk)
           .get();
-        for (const docChunk of chunkArray(sumSnap.docs, BATCH_LIMIT)) {
+
+        const targetDocs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+        sumSnap.docs.forEach((doc) => {
+          const s = doc.data() as StudentSummaryDoc;
+          if (s.semesterId === targetSemesterId) {
+            targetDocs.push(doc);
+          } else if (s.semesterId) {
+            otherSemesterMap.get(s.registrationNumber)?.add(s.semesterId);
+          }
+        });
+
+        for (const docChunk of chunkArray(targetDocs, BATCH_LIMIT)) {
           const batch = db.batch();
           docChunk.forEach((doc) => {
             batch.delete(doc.ref);
@@ -377,7 +549,58 @@ export const handler: Handler = async (event) => {
         }
       }
 
-      // 3. Optionally delete historical attendance entries and decrement event counters
+      // 2. Delete studentRoster doc only if student has NO other semesters; otherwise preserve other semesters
+      const linkedUidsUnlinked: string[] = [];
+      for (const chunk of chunkArray(foundRegNos, Math.floor(BATCH_LIMIT / 2))) {
+        const batch = db.batch();
+        for (const regNo of chunk) {
+          const entry = existingMap.get(regNo);
+          const otherSems = Array.from(otherSemesterMap.get(regNo) ?? []);
+          const rosterRef = db.collection('studentRoster').doc(regNo);
+
+          if (otherSems.length === 0) {
+            batch.delete(rosterRef);
+            if (entry?.linkedUid) {
+              linkedUidsUnlinked.push(entry.linkedUid);
+              batch.set(
+                db.collection('users').doc(entry.linkedUid),
+                {
+                  registrationNumber: null,
+                  facultyId: null,
+                  facultyName: '',
+                  isVerified: false,
+                  updatedAt: now,
+                },
+                { merge: true }
+              );
+            }
+          } else {
+            const fallbackSem = otherSems.includes(DEFAULT_SEMESTER_ID)
+              ? DEFAULT_SEMESTER_ID
+              : otherSems[0];
+            const fallbackFac = entry?.semesterFaculties?.[fallbackSem];
+            const nextFacMap = { ...(entry?.semesterFaculties ?? {}) };
+            delete nextFacMap[targetSemesterId];
+
+            batch.set(
+              rosterRef,
+              {
+                semesterId: fallbackSem,
+                semesterIds: otherSems,
+                semesterFaculties: nextFacMap,
+                ...(targetSemesterId === DEFAULT_SEMESTER_ID && fallbackFac
+                  ? { facultyId: fallbackFac.facultyId, facultyName: fallbackFac.facultyName }
+                  : {}),
+                updatedAt: now,
+              },
+              { merge: true }
+            );
+          }
+        }
+        await batch.commit();
+      }
+
+      // 3. Optionally delete attendance entries ONLY for targetSemesterId and decrement event counters
       let removedAttendanceCount = 0;
       if (removeAttendance) {
         const eventAdjustments = new Map<string, { count: number; hours: number }>();
@@ -388,7 +611,12 @@ export const handler: Handler = async (event) => {
             .where('registrationNumber', 'in', regNoChunk)
             .get();
 
-          for (const docChunk of chunkArray(attSnap.docs, BATCH_LIMIT)) {
+          const semAttDocs = attSnap.docs.filter((doc) => {
+            const rec = doc.data() as AttendanceRecord;
+            return !rec.semesterId || rec.semesterId === targetSemesterId;
+          });
+
+          for (const docChunk of chunkArray(semAttDocs, BATCH_LIMIT)) {
             const batch = db.batch();
             docChunk.forEach((doc) => {
               const rec = doc.data() as AttendanceRecord;
@@ -404,7 +632,10 @@ export const handler: Handler = async (event) => {
         }
 
         if (eventAdjustments.size > 0) {
-          for (const entriesChunk of chunkArray(Array.from(eventAdjustments.entries()), BATCH_LIMIT)) {
+          for (const entriesChunk of chunkArray(
+            Array.from(eventAdjustments.entries()),
+            BATCH_LIMIT
+          )) {
             const batch = db.batch();
             for (const [eventId, delta] of entriesChunk) {
               batch.set(
@@ -422,17 +653,16 @@ export const handler: Handler = async (event) => {
         }
       }
 
-      const policy = await getAttendancePolicy();
       await Promise.all([
-        invalidateDashboardCache(policy.activeSemesterId),
+        invalidateDashboardCache(targetSemesterId),
         recordAuditLog({
           action: 'STUDENT_REMOVED',
           performedBy: authCtx.uid,
           performedByEmail: authCtx.email,
-          semesterId: policy.activeSemesterId,
+          semesterId: targetSemesterId,
           description: `Removed ${foundRegNos.length} ${
             foundRegNos.length === 1 ? `student (${foundRegNos[0]})` : 'students'
-          } from roster${
+          } from ${targetSemesterId} roster${
             removeAttendance ? ` along with ${removedAttendanceCount} attendance entries` : ''
           }.`,
           affectedRecords: foundRegNos.length,
@@ -444,19 +674,17 @@ export const handler: Handler = async (event) => {
         removedCount: foundRegNos.length,
         removedSummaries,
         removedAttendanceCount,
-        unlinkedAccounts: linkedUids.length,
+        unlinkedAccounts: linkedUidsUnlinked.length,
         registrationNumbers: foundRegNos,
         message:
           foundRegNos.length === 1
-            ? `Removed student ${foundRegNos[0]} from the NSS roster.`
-            : `Removed ${foundRegNos.length} students from the NSS roster.`,
+            ? `Removed student ${foundRegNos[0]} from the roster.`
+            : `Removed ${foundRegNos.length} students from the roster.`,
       });
     }
 
     // -------------------------------------------------------------------------
-    // Action 4: Bulk CSV / Single Student Add & Roster Import (up to 15,000 rows)
-    // Supports assigning the entire uploaded dataset to one of the 8 faculties
-    // OR reading per-row `faculty_id` / `faculty_name` columns.
+    // Action 4: Bulk Excel / Single Student Add & Roster Import (semester-scoped)
     // -------------------------------------------------------------------------
     const rawEntries = Array.isArray(body.entries) ? body.entries : [];
     const dryRun = body.dryRun === true;
@@ -475,13 +703,24 @@ export const handler: Handler = async (event) => {
       );
     }
 
-    const facultyLookup = await getFacultyLookup();
+    const policy = await getAttendancePolicy();
+    const targetSemesterId =
+      (body.semesterId ?? '').trim().toLowerCase() ||
+      policy.activeSemesterId ||
+      DEFAULT_SEMESTER_ID;
+    const targetSemester = await getSemesterById(targetSemesterId);
+
+    const facultyLookup = await getFacultyLookup(targetSemesterId);
     const defaultFaculty = defaultFacultyIdParam
       ? facultyLookup.byId.get(defaultFacultyIdParam) ?? null
       : null;
 
     if (defaultFacultyIdParam && !defaultFaculty) {
-      throw new HttpError(400, 'Selected NSS faculty was not found.', 'FACULTY_NOT_FOUND');
+      throw new HttpError(
+        400,
+        'Selected NSS faculty was not found in this semester.',
+        'FACULTY_NOT_FOUND'
+      );
     }
 
     // Pre-validate formats & deduplicate inside upload first
@@ -509,7 +748,6 @@ export const handler: Handler = async (event) => {
       const department = String(row.department ?? '').trim();
       const academicYear = String(row.academicYear ?? '').trim();
 
-      // Resolve row-level faculty or fall back to selected dataset faculty
       const rowFacIdRaw = String(row.facultyId ?? '').trim().toLowerCase();
       const rowFacNameRaw = String(row.facultyName ?? '').trim();
       const matchedFac =
@@ -531,8 +769,6 @@ export const handler: Handler = async (event) => {
         return;
       }
 
-      // Email is OPTIONAL (Excel sheets may only have Programme, Register No, Name, School).
-      // If provided, it must be a valid @vitstudent.ac.in or @vit.ac.in address.
       if (email && !isValidVitStudentEmail(email)) {
         rejected.push({
           rowNumber,
@@ -581,13 +817,11 @@ export const handler: Handler = async (event) => {
       });
     });
 
-    // Fetch ONLY the submitted candidate regNos in 300-doc chunks + existing email conflict check
     const existingByRegNo = await fetchDocsInChunks<StudentRosterEntry>(
       'studentRoster',
       candidates.map((c) => c.registrationNumber)
     );
 
-    // Check email uniqueness across roster using lightweight field projection
     const existingEmailSnap = await db.collection('studentRoster').select('email').get();
     const existingRegByEmail = new Map<string, string>();
     existingEmailSnap.docs.forEach((doc) => {
@@ -649,13 +883,22 @@ export const handler: Handler = async (event) => {
           continue;
         }
         updateCount += 1;
+        const existingSemFac = existingEntry.semesterFaculties?.[targetSemesterId];
         validEntries.push({
           registrationNumber: item.registrationNumber,
           studentName: item.studentName || existingEntry.studentName || '',
           programme: item.programme || existingEntry.programme || '',
           email: effectiveEmail,
-          facultyId: item.facultyId || existingEntry.facultyId || '',
-          facultyName: item.facultyName || existingEntry.facultyName || '',
+          facultyId:
+            item.facultyId ||
+            existingSemFac?.facultyId ||
+            (targetSemesterId === DEFAULT_SEMESTER_ID ? existingEntry.facultyId : '') ||
+            '',
+          facultyName:
+            item.facultyName ||
+            existingSemFac?.facultyName ||
+            (targetSemesterId === DEFAULT_SEMESTER_ID ? existingEntry.facultyName : '') ||
+            '',
           department: item.department || existingEntry.department || '',
           academicYear: item.academicYear || existingEntry.academicYear || '',
           action: 'update',
@@ -725,15 +968,59 @@ export const handler: Handler = async (event) => {
 
         const nextLinkedUid = emailChangedOnLinked ? null : (existing?.linkedUid ?? null);
 
+        // Preserve existing semester assignments without ever overwriting Fall Semester data
+        const nextSemesterFaculties: Record<string, { facultyId: string; facultyName: string }> = {
+          ...(existing?.semesterFaculties ?? {}),
+        };
+        if (
+          existing &&
+          existing.facultyId &&
+          (!existing.semesterId || existing.semesterId === DEFAULT_SEMESTER_ID) &&
+          !nextSemesterFaculties[DEFAULT_SEMESTER_ID]
+        ) {
+          nextSemesterFaculties[DEFAULT_SEMESTER_ID] = {
+            facultyId: existing.facultyId,
+            facultyName: existing.facultyName || '',
+          };
+        }
+        if (item.facultyId || item.facultyName) {
+          nextSemesterFaculties[targetSemesterId] = {
+            facultyId: item.facultyId,
+            facultyName: item.facultyName,
+          };
+        }
+
+        const semIdSet = new Set<string>(existing?.semesterIds ?? []);
+        if (existing) {
+          semIdSet.add(existing.semesterId || DEFAULT_SEMESTER_ID);
+        }
+        semIdSet.add(targetSemesterId);
+
+        const isFallOrBrandNew = targetSemesterId === DEFAULT_SEMESTER_ID || !existing;
+        const topFacultyId = isFallOrBrandNew
+          ? item.facultyId || existing?.facultyId || ''
+          : existing?.facultyId || item.facultyId || '';
+        const topFacultyName = isFallOrBrandNew
+          ? item.facultyName || existing?.facultyName || ''
+          : existing?.facultyName || item.facultyName || '';
+        const topSemesterId =
+          targetSemesterId === DEFAULT_SEMESTER_ID ||
+          (existing && (!existing.semesterId || existing.semesterId === DEFAULT_SEMESTER_ID))
+            ? DEFAULT_SEMESTER_ID
+            : targetSemesterId;
+
         const docData: StudentRosterEntry = {
           registrationNumber: item.registrationNumber,
           studentName: item.studentName || existing?.studentName || '',
           programme: item.programme || existing?.programme || '',
           email: item.email || existing?.email || '',
-          facultyId: item.facultyId || existing?.facultyId || '',
-          facultyName: item.facultyName || existing?.facultyName || '',
+          facultyId: topFacultyId,
+          facultyName: topFacultyName,
           department: item.department || existing?.department || '',
           academicYear: item.academicYear || existing?.academicYear || '',
+          semesterId: topSemesterId,
+          semesterIds: Array.from(semIdSet),
+          semesterFaculties: nextSemesterFaculties,
           isActive: true,
           linkedUid: nextLinkedUid,
           importedAt: existing?.importedAt ?? now,
@@ -759,8 +1046,12 @@ export const handler: Handler = async (event) => {
           batch.set(
             db.collection('users').doc(nextLinkedUid),
             {
-              ...(docData.facultyId ? { facultyId: docData.facultyId } : {}),
-              ...(docData.facultyName ? { facultyName: docData.facultyName } : {}),
+              ...(targetSemesterId === policy.activeSemesterId && item.facultyId
+                ? { facultyId: item.facultyId }
+                : {}),
+              ...(targetSemesterId === policy.activeSemesterId && item.facultyName
+                ? { facultyName: item.facultyName }
+                : {}),
               ...(docData.studentName ? { displayName: docData.studentName } : {}),
               ...(docData.programme ? { programme: docData.programme } : {}),
               ...(docData.department ? { department: docData.department } : {}),
@@ -775,8 +1066,8 @@ export const handler: Handler = async (event) => {
           studentName: docData.studentName,
           programme: docData.programme,
           email: docData.email,
-          facultyId: docData.facultyId,
-          facultyName: docData.facultyName,
+          facultyId: item.facultyId,
+          facultyName: item.facultyName,
           department: docData.department,
           academicYear: docData.academicYear,
           isVerified: Boolean(nextLinkedUid),
@@ -789,34 +1080,33 @@ export const handler: Handler = async (event) => {
       await batch.commit();
     }
 
-    // Materialize baseline studentSummaries in active semester for instant indexed admin pagination
-    const policy = await getAttendancePolicy();
-    const activeSemester = await getSemesterById(policy.activeSemesterId);
+    // Materialize baseline studentSummaries in the target semester for instant indexed pagination
     if (summarySyncList.length > 0) {
       await ensureSummaryDocsForRosterBatch({
         entries: summarySyncList,
-        semesterId: policy.activeSemesterId,
-        semesterName: activeSemester?.semesterName ?? policy.activeSemester,
-        eligibleEventCount: activeSemester?.eligibleEventCount ?? 0,
+        semesterId: targetSemesterId,
+        semesterName: targetSemester?.semesterName ?? targetSemesterId,
+        eligibleEventCount: targetSemester?.eligibleEventCount ?? 0,
       });
     }
 
-    await invalidateDashboardCache(policy.activeSemesterId);
+    await invalidateDashboardCache(targetSemesterId);
 
     const facultyContextLabel = defaultFaculty ? ` for ${defaultFaculty.facultyName}` : '';
+    const semesterLabel = targetSemester?.semesterName ?? targetSemesterId;
     await recordAuditLog({
       action: rawEntries.length === 1 && newCount === 1 ? 'STUDENT_ADDED' : 'ROSTER_IMPORTED',
       performedBy: authCtx.uid,
       performedByEmail: authCtx.email,
-      semesterId: policy.activeSemesterId,
-      description: `Imported student roster${facultyContextLabel}: ${importedCount} applied (${newCount} new, ${updateCount} updated), ${rejected.length} rejected out of ${rawEntries.length} rows.`,
+      semesterId: targetSemesterId,
+      description: `Imported student roster (${semesterLabel})${facultyContextLabel}: ${importedCount} applied (${newCount} new, ${updateCount} updated), ${rejected.length} rejected out of ${rawEntries.length} rows.`,
       affectedRecords: importedCount,
     });
 
     const result: RosterImportResult = {
       ...preview,
       importedCount,
-      message: `Saved ${importedCount} ${importedCount === 1 ? 'student' : 'students'}${facultyContextLabel}.`,
+      message: `Saved ${importedCount} ${importedCount === 1 ? 'student' : 'students'}${facultyContextLabel} in ${semesterLabel}.`,
     };
 
     return jsonResponse(200, result);

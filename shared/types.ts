@@ -7,7 +7,7 @@ export type EventStatus = 'Draft' | 'Published' | 'Completed' | 'Archived';
 
 export type SemesterStatus = 'Active' | 'Upcoming' | 'Completed' | 'Archived';
 
-export type AttendanceStatus = 'Present';
+export type AttendanceStatus = 'Present' | 'Absent';
 
 export type AttendancePolicyMode = 'event_count' | 'credit_hours';
 
@@ -18,6 +18,7 @@ export interface SemesterRecord {
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
   status: SemesterStatus;
+  facultyCount?: number;
   eligibleEventCount: number;
   totalEventsCount: number;
   createdAt: string;
@@ -34,6 +35,7 @@ export const DEFAULT_SEMESTER: SemesterRecord = {
   startDate: '2026-07-01',
   endDate: '2026-12-31',
   status: 'Active',
+  facultyCount: 8,
   eligibleEventCount: 0,
   totalEventsCount: 0,
   createdAt: '2026-07-01T00:00:00.000Z',
@@ -62,8 +64,9 @@ export const DEFAULT_ATTENDANCE_POLICY: AttendancePolicyConfig = {
 };
 
 export interface FacultyRecord {
-  facultyId: string; // e.g. faculty_1 .. faculty_8
-  slotNumber: number; // 1..8
+  facultyId: string; // e.g. faculty_1 (Fall) or winter_2026_27_faculty_1
+  semesterId?: string; // e.g. fall_2026_27
+  slotNumber: number; // 1..N
   facultyName: string; // e.g. Dr. K. Ramesh
   unitName?: string; // e.g. NSS Unit 1
   email?: string;
@@ -83,6 +86,7 @@ export const DEFAULT_FACULTIES: FacultyRecord[] = Array.from(
     const slot = index + 1;
     return {
       facultyId: `faculty_${slot}`,
+      semesterId: DEFAULT_SEMESTER_ID,
       slotNumber: slot,
       facultyName: `Faculty ${slot}`,
       unitName: `NSS Unit ${slot}`,
@@ -118,6 +122,9 @@ export interface StudentRosterEntry {
   studentName?: string;
   programme?: string;
   email: string;
+  semesterId?: string;
+  semesterIds?: string[];
+  semesterFaculties?: Record<string, { facultyId: string; facultyName: string }>;
   facultyId?: string;
   facultyName?: string;
   department?: string; // School (e.g. SCOPE, SENSE)
@@ -152,7 +159,7 @@ export interface NssEvent {
 }
 
 export interface AttendanceRecord {
-  attendanceId: string; // Deterministic: {eventId}_{registrationNumber}
+  attendanceId: string; // Deterministic: {eventId}_{registrationNumber} or absent_{eventId}_{regNo}
   eventId: string;
   semesterId: string;
   eventNameSnapshot: string;
@@ -161,6 +168,7 @@ export interface AttendanceRecord {
   semesterSnapshot: string;
   registrationNumber: string;
   creditHoursSnapshot: number;
+  eventCreditHours?: number;
   attendanceStatus: AttendanceStatus;
   markedBy: string;
   uploadedAt: string;

@@ -26,7 +26,7 @@ export function StudentDashboardPage() {
   const [semesterList, setSemesterList] = useState<SemesterRecord[]>(initialSemesters);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Present'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Present' | 'Absent'>('ALL');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [pageSize, setPageSize] = useState<25 | 50>(25);
   const [showProfilePanel, setShowProfilePanel] = useState(false);
@@ -38,6 +38,8 @@ export function StudentDashboardPage() {
   const [summary, setSummary] = useState<StudentAttendanceSummary | null>(null);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
+  const [presentCount, setPresentCount] = useState(0);
+  const [absentCount, setAbsentCount] = useState(0);
 
   const [loadingSummary, setLoadingSummary] = useState(true);
   const [loadingTable, setLoadingTable] = useState(true);
@@ -76,6 +78,7 @@ export function StudentDashboardPage() {
     try {
       const res = await api.getStudentAttendance({
         semesterId,
+        status: statusFilter,
         search: debouncedSearch || undefined,
         sort: sortDir,
         pageSize,
@@ -83,6 +86,8 @@ export function StudentDashboardPage() {
       });
       setRecords(res.records);
       setTotalRecords(res.totalRecords);
+      setPresentCount(res.presentCount ?? 0);
+      setAbsentCount(res.absentCount ?? 0);
       setNextCursor(res.nextCursor);
       setHasMore(res.hasMore);
     } catch (err) {
@@ -90,7 +95,7 @@ export function StudentDashboardPage() {
     } finally {
       setLoadingTable(false);
     }
-  }, [semesterId, debouncedSearch, sortDir, pageSize, currentCursor]);
+  }, [semesterId, statusFilter, debouncedSearch, sortDir, pageSize, currentCursor]);
 
   useEffect(() => {
     void loadSummary();
@@ -104,11 +109,7 @@ export function StudentDashboardPage() {
   const displaySemesterName =
     selectedSemesterObj?.semesterName ?? summary?.semester ?? policy.activeSemester;
   const displayFacultyName = summary?.facultyName || profile?.facultyName || '';
-
-  const visibleRecords =
-    statusFilter === 'ALL'
-      ? records
-      : records.filter((r) => r.attendanceStatus === statusFilter);
+  const visibleRecords = records;
 
   return (
     <StudentLayout>
@@ -271,7 +272,11 @@ export function StudentDashboardPage() {
               <StatCard
                 label="Events Attended"
                 value={summary?.eventsAttended ?? 0}
-                helperText="Verified NSS events marked Present"
+                helperText={
+                  absentCount > 0
+                    ? `${presentCount} Present · ${absentCount} Absent`
+                    : 'Verified NSS events marked Present'
+                }
                 accent="forest"
               />
               <StatCard
@@ -328,12 +333,48 @@ export function StudentDashboardPage() {
               <h2 className="text-base font-semibold text-ink">Attendance History</h2>
               <p className="mt-0.5 text-xs text-subtle">
                 {displaySemesterName}
-                {displayFacultyName ? ` · Faculty: ${displayFacultyName}` : ''} · {totalRecords}{' '}
-                {totalRecords === 1 ? 'recorded event' : 'recorded events'}
+                {displayFacultyName ? ` · Faculty: ${displayFacultyName}` : ''} · {presentCount}{' '}
+                Present · {absentCount} Absent
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              {/* Segmented Filter: All / Present / Absent */}
+              <div
+                role="group"
+                aria-label="Filter events by attendance status"
+                className="inline-flex rounded-lg border border-line bg-canvas p-0.5 text-xs"
+              >
+                {(
+                  [
+                    { key: 'ALL', label: `All (${presentCount + absentCount})` },
+                    { key: 'Present', label: `Present (${presentCount})` },
+                    { key: 'Absent', label: `Absent (${absentCount})` },
+                  ] as const
+                ).map((tab) => {
+                  const active = statusFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter(tab.key);
+                        setCursorStack([undefined]);
+                      }}
+                      className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                        active
+                          ? tab.key === 'Absent'
+                            ? 'bg-danger text-white shadow-xs'
+                            : 'bg-forest text-white shadow-xs'
+                          : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="relative flex-1 sm:w-52 sm:flex-initial">
                 <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" />
                 <input
@@ -344,16 +385,6 @@ export function StudentDashboardPage() {
                   className="input-field py-1.5 pl-9 text-xs"
                 />
               </div>
-
-              <select
-                aria-label="Filter by attendance status"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'Present')}
-                className="input-field w-auto py-1.5 text-xs"
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="Present">Present</option>
-              </select>
 
               <select
                 aria-label="Records per page"
@@ -390,20 +421,34 @@ export function StudentDashboardPage() {
           ) : visibleRecords.length === 0 ? (
             <div className="p-6">
               <EmptyState
-                title={debouncedSearch ? 'No matching events found' : 'No attendance records yet'}
+                title={
+                  debouncedSearch
+                    ? 'No matching events found'
+                    : statusFilter === 'Absent'
+                      ? 'No absent events'
+                      : statusFilter === 'Present'
+                        ? 'No attended events yet'
+                        : 'No published events yet'
+                }
                 description={
                   debouncedSearch
-                    ? `No attended NSS events matched "${debouncedSearch}".`
-                    : `Verified attendance records for ${displaySemesterName} will appear here once uploaded by NSS administrators.`
+                    ? `No NSS events matched "${debouncedSearch}".`
+                    : statusFilter === 'Absent'
+                      ? `You have not missed any published NSS events in ${displaySemesterName}.`
+                      : `Published NSS events and your attendance records for ${displaySemesterName} will appear here once updated by NSS administrators.`
                 }
                 action={
-                  debouncedSearch ? (
+                  debouncedSearch || statusFilter !== 'ALL' ? (
                     <button
                       type="button"
-                      onClick={() => setSearchQuery('')}
+                      onClick={() => {
+                        setSearchQuery('');
+                        setStatusFilter('ALL');
+                        setCursorStack([undefined]);
+                      }}
                       className="btn-secondary text-xs"
                     >
-                      Clear Search
+                      Show All Events
                     </button>
                   ) : undefined
                 }
@@ -415,8 +460,12 @@ export function StudentDashboardPage() {
               <div className="divide-y divide-line sm:hidden">
                 {visibleRecords.map((record, index) => {
                   const serialNo = (currentPageIndex - 1) * pageSize + index + 1;
+                  const isAbsent = record.attendanceStatus === 'Absent';
                   return (
-                    <div key={record.attendanceId} className="space-y-2 px-4 py-4">
+                    <div
+                      key={record.attendanceId}
+                      className={`space-y-2 px-4 py-4 ${isAbsent ? 'bg-canvas/50' : ''}`}
+                    >
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <p className="text-sm font-medium text-ink">
@@ -434,8 +483,14 @@ export function StudentDashboardPage() {
                       </div>
                       <div className="flex items-center justify-between text-xs text-muted">
                         <span>{formatEventDate(record.eventDateSnapshot)}</span>
-                        <span className="font-semibold text-ink">
-                          {formatCreditHours(record.creditHoursSnapshot)} EXC hrs
+                        <span
+                          className={
+                            isAbsent ? 'font-medium text-subtle' : 'font-semibold text-ink'
+                          }
+                        >
+                          {isAbsent
+                            ? '0 EXC hrs'
+                            : `${formatCreditHours(record.creditHoursSnapshot)} EXC hrs`}
                         </span>
                       </div>
                     </div>
@@ -460,10 +515,13 @@ export function StudentDashboardPage() {
                   <tbody className="divide-y divide-line bg-surface">
                     {visibleRecords.map((record, index) => {
                       const serialNo = (currentPageIndex - 1) * pageSize + index + 1;
+                      const isAbsent = record.attendanceStatus === 'Absent';
                       return (
                         <tr
                           key={record.attendanceId}
-                          className="transition-colors hover:bg-canvas/60"
+                          className={`transition-colors hover:bg-canvas/60 ${
+                            isAbsent ? 'bg-canvas/40' : ''
+                          }`}
                         >
                           <td className="whitespace-nowrap px-6 py-3.5 font-mono text-xs text-subtle">
                             {serialNo}
@@ -480,8 +538,12 @@ export function StudentDashboardPage() {
                           <td className="whitespace-nowrap px-6 py-3.5 text-xs text-subtle">
                             {record.semesterSnapshot || displaySemesterName}
                           </td>
-                          <td className="whitespace-nowrap px-6 py-3.5 text-right font-semibold text-ink">
-                            {formatCreditHours(record.creditHoursSnapshot)}
+                          <td
+                            className={`whitespace-nowrap px-6 py-3.5 text-right ${
+                              isAbsent ? 'font-medium text-subtle' : 'font-semibold text-ink'
+                            }`}
+                          >
+                            {isAbsent ? '0' : formatCreditHours(record.creditHoursSnapshot)}
                           </td>
                           <td className="whitespace-nowrap px-6 py-3.5 text-right">
                             <AttendanceStatusBadge status={record.attendanceStatus} />

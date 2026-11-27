@@ -24,6 +24,7 @@ export function SemestersPage() {
   const [startDate, setStartDate] = useState('2027-01-01');
   const [endDate, setEndDate] = useState('2027-05-31');
   const [status, setStatus] = useState<SemesterStatus>('Upcoming');
+  const [facultyCount, setFacultyCount] = useState('8');
   const [setAsActive, setSetAsActive] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -53,6 +54,7 @@ export function SemestersPage() {
     setStartDate('2027-01-01');
     setEndDate('2027-05-31');
     setStatus('Upcoming');
+    setFacultyCount('8');
     setSetAsActive(false);
   };
 
@@ -64,11 +66,18 @@ export function SemestersPage() {
     setStartDate(sem.startDate);
     setEndDate(sem.endDate);
     setStatus(sem.status);
+    setFacultyCount(String(sem.facultyCount ?? 8));
     setSetAsActive(sem.semesterId === activeSemesterId);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedFacultyCount = Number(facultyCount);
+    if (!Number.isInteger(parsedFacultyCount) || parsedFacultyCount < 1 || parsedFacultyCount > 50) {
+      setError('Number of faculties must be a whole number between 1 and 50.');
+      return;
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -81,6 +90,7 @@ export function SemestersPage() {
         startDate,
         endDate,
         status: setAsActive ? 'Active' : status,
+        facultyCount: parsedFacultyCount,
         setAsActive,
       });
       setSemesters(res.semesters);
@@ -111,6 +121,7 @@ export function SemestersPage() {
         startDate: sem.startDate,
         endDate: sem.endDate,
         status: nextStatus,
+        facultyCount: sem.facultyCount,
         setAsActive: activate,
       });
       setSemesters(res.semesters);
@@ -165,7 +176,8 @@ export function SemestersPage() {
                       <th className="px-4 py-3">Semester</th>
                       <th className="px-4 py-3">ID</th>
                       <th className="px-4 py-3">Dates</th>
-                      <th className="px-4 py-3 text-right">Eligible Events</th>
+                      <th className="px-4 py-3 text-right">Faculties</th>
+                      <th className="px-4 py-3 text-right">Events</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
@@ -182,6 +194,9 @@ export function SemestersPage() {
                           <td className="px-4 py-3.5 font-mono text-muted">{sem.semesterId}</td>
                           <td className="whitespace-nowrap px-4 py-3.5 text-muted">
                             {sem.startDate} → {sem.endDate}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-semibold text-forest-dark">
+                            {sem.facultyCount ?? 8}
                           </td>
                           <td className="px-4 py-3.5 text-right font-semibold text-ink">
                             {sem.eligibleEventCount ?? 0}
@@ -337,22 +352,43 @@ export function SemestersPage() {
               </div>
             </div>
 
-            <div>
-              <label htmlFor="semStatusSelect" className="label-text">
-                Status
-              </label>
-              <select
-                id="semStatusSelect"
-                value={status}
-                onChange={(e) => setStatus(e.target.value as SemesterStatus)}
-                className="input-field"
-              >
-                {SEMESTER_STATUSES.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="semFacultyCountInput" className="label-text">
+                  Number of Faculties <span className="text-danger">*</span>
+                </label>
+                <input
+                  id="semFacultyCountInput"
+                  type="number"
+                  min={1}
+                  max={50}
+                  step={1}
+                  value={facultyCount}
+                  onChange={(e) => setFacultyCount(e.target.value)}
+                  className="input-field"
+                  required
+                />
+                <p className="mt-1 text-[11px] text-subtle">
+                  Creates this many faculty slots for the semester.
+                </p>
+              </div>
+              <div>
+                <label htmlFor="semStatusSelect" className="label-text">
+                  Status
+                </label>
+                <select
+                  id="semStatusSelect"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as SemesterStatus)}
+                  className="input-field"
+                >
+                  {SEMESTER_STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <label className="flex items-center gap-2.5 rounded-lg border border-line bg-canvas p-3 text-xs text-muted">

@@ -116,9 +116,14 @@ describe('8 NSS Faculties Configuration', () => {
     ]);
   });
 
-  it('normalizes faculty IDs cleanly', () => {
+  it('normalizes faculty IDs cleanly and preserves Fall IDs while scoping new semesters', () => {
     expect(buildFacultyId('faculty_3')).toBe('faculty_3');
     expect(buildFacultyId('Dr. K. Ramesh', 2)).toBe('faculty_2');
+    expect(buildFacultyId('Dr. K. Ramesh', 2, 'fall_2026_27')).toBe('faculty_2');
     expect(buildFacultyId('Dr. S. Kavitha')).toBe('faculty_dr_s_kavitha');
+    expect(buildFacultyId('Faculty 1', 1, 'winter_2026_27')).toBe('winter_2026_27_faculty_1');
+    expect(buildFacultyId('winter_2026_27_faculty_4', 4, 'winter_2026_27')).toBe(
+      'winter_2026_27_faculty_4'
+    );
   });
 });

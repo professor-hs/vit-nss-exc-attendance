@@ -9,6 +9,10 @@ import {
 import { recordAuditLog } from './lib/audit';
 import { authenticateRequest } from './lib/authMiddleware';
 import {
+  ensureFacultiesForSemester,
+  getFacultyCountsBySemester,
+} from './lib/faculties';
+import {
   handleError,
   HttpError,
   jsonResponse,
@@ -26,6 +30,7 @@ interface ManageSemesterRequest {
   startDate?: string;
   endDate?: string;
   status?: SemesterStatus;
+  facultyCount?: number | string;
   setAsActive?: boolean;
 }
 
@@ -35,11 +40,19 @@ export const handler: Handler = async (event) => {
 
     if (event.httpMethod === 'GET') {
       await authenticateRequest(event);
-      const [semesters, policy] = await Promise.all([
+      const [semesters, policy, facultyCounts] = await Promise.all([
         listSemesters(),
         getAttendancePolicy(),
+        getFacultyCountsBySemester(),
       ]);
-      return jsonResponse(200, { semesters, activeSemesterId: policy.activeSemesterId });
+      const enriched = semesters.map((sem) => ({
+        ...sem,
+        facultyCount: Math.max(
+          facultyCounts.get(sem.semesterId) ?? 0,
+          sem.facultyCount ?? (sem.semesterId === 'fall_2026_27' ? 8 : 0)
+        ),
+      }));
+      return jsonResponse(200, { semesters: enriched, activeSemesterId: policy.activeSemesterId });
     }
 
     const authCtx = await authenticateRequest(event, {
@@ -84,7 +97,21 @@ export const handler: Handler = async (event) => {
     }
 
     const existingList = await listSemesters();
-    const isUpdate = existingList.some((s) => s.semesterId === semesterId);
+    const existingSem = existingList.find((s) => s.semesterId === semesterId);
+    const isUpdate = Boolean(existingSem);
+
+    const rawFacultyCount =
+      body.facultyCount !== undefined && body.facultyCount !== ''
+        ? Number(body.facultyCount)
+        : existingSem?.facultyCount ?? 8;
+
+    if (!Number.isInteger(rawFacultyCount) || rawFacultyCount < 1 || rawFacultyCount > 50) {
+      throw new HttpError(
+        400,
+        'Number of faculties must be a whole number between 1 and 50.',
+        'VALIDATION_ERROR'
+      );
+    }
 
     const saved = await upsertSemester({
       semesterId,
@@ -93,12 +120,29 @@ export const handler: Handler = async (event) => {
       startDate,
       endDate,
       status,
+      facultyCount: rawFacultyCount,
       adminUid: authCtx.uid,
     });
 
+    // Provision faculty slots for this semester (preserving all existing faculty records untouched)
+    const provisionedFaculties = await ensureFacultiesForSemester(
+      saved.semesterId,
+      rawFacultyCount
+    );
+
     // If marked active, update activeSemesterId in settings/attendancePolicy
     // without ever deleting previous semesters or historical attendance.
-    const allSemesters = await listSemesters();
+    const [allSemestersRaw, facultyCounts] = await Promise.all([
+      listSemesters(),
+      getFacultyCountsBySemester(),
+    ]);
+    const allSemesters = allSemestersRaw.map((sem) => ({
+      ...sem,
+      facultyCount: Math.max(
+        facultyCounts.get(sem.semesterId) ?? 0,
+        sem.facultyCount ?? (sem.semesterId === 'fall_2026_27' ? 8 : 0)
+      ),
+    }));
     const currentPolicy = await getAttendancePolicy();
 
     if (body.setAsActive || status === 'Active') {
@@ -128,16 +172,16 @@ export const handler: Handler = async (event) => {
       performedBy: authCtx.uid,
       performedByEmail: authCtx.email,
       semesterId: saved.semesterId,
-      description: `${isUpdate ? 'Updated' : 'Created'} semester "${saved.semesterName}" (${saved.semesterId}, status: ${saved.status}).`,
+      description: `${isUpdate ? 'Updated' : 'Created'} semester "${saved.semesterName}" (${saved.semesterId}, status: ${saved.status}, faculties: ${provisionedFaculties.length}).`,
       affectedRecords: 1,
     });
 
     return jsonResponse(isUpdate ? 200 : 201, {
-      semester: saved,
+      semester: { ...saved, facultyCount: provisionedFaculties.length },
       semesters: allSemesters,
       message: isUpdate
-        ? `Semester "${saved.semesterName}" updated successfully.`
-        : `Semester "${saved.semesterName}" created successfully.`,
+        ? `Semester "${saved.semesterName}" updated (${provisionedFaculties.length} faculties ready).`
+        : `Semester "${saved.semesterName}" created with ${provisionedFaculties.length} faculties.`,
     });
   } catch (err) {
     return handleError(err);

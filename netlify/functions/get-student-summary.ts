@@ -1,6 +1,10 @@
 import type { Handler } from '@netlify/functions';
 import { computePercentageFromCounters } from '../../shared/attendancePolicy';
-import type { StudentAttendanceSummary } from '../../shared/types';
+import {
+  DEFAULT_SEMESTER_ID,
+  type StudentAttendanceSummary,
+  type StudentRosterEntry,
+} from '../../shared/types';
 import { normalizeRegistrationNumber } from '../../shared/validation';
 import { authenticateRequest } from './lib/authMiddleware';
 import { getAdminDb } from './lib/firebaseAdmin';
@@ -55,19 +59,29 @@ export const handler: Handler = async (event) => {
 
     // Fetch single roster doc (O(1)) so assigned NSS Faculty name is always live & authoritative
     const rosterSnap = await getAdminDb().collection('studentRoster').doc(targetRegNo).get();
-    const rosterData = rosterSnap.exists ? rosterSnap.data() : undefined;
+    const rosterData = rosterSnap.exists ? (rosterSnap.data() as StudentRosterEntry) : undefined;
     if (authCtx.isAdmin && requestedRegNo) {
-      targetEmail = (rosterData?.email as string | undefined) ?? '';
-      linkedUid = (rosterData?.linkedUid as string | null | undefined) ?? null;
+      targetEmail = rosterData?.email ?? '';
+      linkedUid = rosterData?.linkedUid ?? null;
       isVerified = Boolean(linkedUid);
     }
 
+    const semesterFaculty = rosterData?.semesterFaculties?.[semesterId];
+    const isLegacyFall =
+      semesterId === DEFAULT_SEMESTER_ID &&
+      (!rosterData?.semesterId || rosterData.semesterId === DEFAULT_SEMESTER_ID);
+    const isDirectRosterSem = rosterData?.semesterId === semesterId;
+
     const rosterFacultyId =
-      (rosterData?.facultyId as string | undefined) || authCtx.userProfile.facultyId || '';
+      semesterFaculty?.facultyId ||
+      (isLegacyFall || isDirectRosterSem ? rosterData?.facultyId : '') ||
+      (semesterId === policy.activeSemesterId ? authCtx.userProfile.facultyId || '' : '');
     const rosterFacultyName =
-      (rosterData?.facultyName as string | undefined) || authCtx.userProfile.facultyName || '';
+      semesterFaculty?.facultyName ||
+      (isLegacyFall || isDirectRosterSem ? rosterData?.facultyName : '') ||
+      (semesterId === policy.activeSemesterId ? authCtx.userProfile.facultyName || '' : '');
     const rosterStudentName =
-      (rosterData?.studentName as string | undefined) || authCtx.userProfile.displayName || '';
+      rosterData?.studentName || authCtx.userProfile.displayName || '';
 
     const summaryDoc = await getOrMaterializeStudentSummary({
       registrationNumber: targetRegNo,
@@ -77,8 +91,8 @@ export const handler: Handler = async (event) => {
       isVerified,
       linkedUid,
       studentName: rosterStudentName,
-      facultyId: rosterFacultyId,
-      facultyName: rosterFacultyName,
+      facultyId: rosterFacultyId || undefined,
+      facultyName: rosterFacultyName || undefined,
     });
 
     const computed = computePercentageFromCounters({

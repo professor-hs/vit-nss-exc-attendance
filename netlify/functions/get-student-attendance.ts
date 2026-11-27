@@ -1,6 +1,5 @@
 import type { Handler } from '@netlify/functions';
-import { FieldPath } from 'firebase-admin/firestore';
-import type { AttendanceRecord } from '../../shared/types';
+import type { AttendanceRecord, NssEvent } from '../../shared/types';
 import { normalizeRegistrationNumber } from '../../shared/validation';
 import { authenticateRequest } from './lib/authMiddleware';
 import { decodeCursor, encodeCursor } from './lib/cursor';
@@ -8,10 +7,11 @@ import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, HttpError, jsonResponse, requireMethod } from './lib/http';
 
 /**
- * Scalable, cursor-paginated Student Attendance Endpoint:
- * Queries ONLY the authenticated student's records using Firestore composite indexes:
- *   attendance(registrationNumber ASC, semesterId ASC, eventDateSnapshot DESC/ASC)
- * Default pageSize is 25 (capped at 50) with opaque cursor-based pagination.
+ * Student Attendance Endpoint (Present + Absent Events):
+ * - Fetches ONLY the authenticated student's Present records + the semester's Published/Completed events.
+ * - Synthesizes Absent rows cleanly for every eligible Published/Completed event not marked Present,
+ *   without bloating Firestore with absent documents for 2,000–10,000 students.
+ * - Supports status filtering (`ALL` | `Present` | `Absent`), search, date sort, and pagination.
  */
 export const handler: Handler = async (event) => {
   try {
@@ -22,6 +22,7 @@ export const handler: Handler = async (event) => {
 
     const requestedRegNo = event.queryStringParameters?.registrationNumber?.trim();
     const semesterIdParam = event.queryStringParameters?.semesterId?.trim().toLowerCase();
+    const statusParam = (event.queryStringParameters?.status ?? 'ALL').trim();
     const searchParam = event.queryStringParameters?.search?.trim().toLowerCase() ?? '';
     const sortDir: 'asc' | 'desc' =
       event.queryStringParameters?.sort === 'asc' ? 'asc' : 'desc';
@@ -30,6 +31,10 @@ export const handler: Handler = async (event) => {
       Math.max(10, Number(event.queryStringParameters?.pageSize ?? '25') || 25)
     );
     const cursorValues = decodeCursor(event.queryStringParameters?.cursor);
+    const offset =
+      cursorValues && typeof cursorValues[0] === 'number' && cursorValues[0] >= 0
+        ? cursorValues[0]
+        : 0;
 
     // Strict student data isolation
     let targetRegNo: string;
@@ -47,83 +52,99 @@ export const handler: Handler = async (event) => {
     }
 
     const db = getAdminDb();
-    let baseQuery: FirebaseFirestore.Query = db
+    let attQuery: FirebaseFirestore.Query = db
       .collection('attendance')
       .where('registrationNumber', '==', targetRegNo);
 
+    let eventsQuery: FirebaseFirestore.Query = db.collection('events');
+
     if (semesterIdParam && semesterIdParam !== 'all') {
-      baseQuery = baseQuery.where('semesterId', '==', semesterIdParam);
+      attQuery = attQuery.where('semesterId', '==', semesterIdParam);
+      eventsQuery = eventsQuery.where('semesterId', '==', semesterIdParam);
     }
 
-    // When searching by event name substring within a single student's records
-    // (bounded by at most ~50–100 events/year per student), filter scoped to that student only.
-    if (searchParam) {
-      const snap = await baseQuery
-        .orderBy('eventDateSnapshot', sortDir)
-        .limit(200)
-        .get();
+    const [attSnap, eventsSnap] = await Promise.all([attQuery.get(), eventsQuery.get()]);
 
-      const matched: AttendanceRecord[] = snap.docs
-        .map((doc) => ({
-          ...(doc.data() as AttendanceRecord),
-          attendanceId: doc.id,
-        }))
-        .filter((rec) =>
-          (rec.eventNameSnapshot || '').toLowerCase().includes(searchParam)
-        );
-
-      const pageItems = matched.slice(0, pageSize);
-      const totalCreditHours =
-        Math.round(
-          matched.reduce((s, r) => s + (Number(r.creditHoursSnapshot) || 0), 0) * 100
-        ) / 100;
-
-      return jsonResponse(200, {
-        registrationNumber: targetRegNo,
-        records: pageItems,
-        totalRecords: matched.length,
-        totalCreditHours,
-        pageSize,
-        nextCursor: null,
-        hasMore: matched.length > pageSize,
-      });
-    }
-
-    // Indexed cursor-based pagination (O(pageSize) reads)
-    const countSnap = await baseQuery.count().get();
-    let orderedQuery = baseQuery
-      .orderBy('eventDateSnapshot', sortDir)
-      .orderBy(FieldPath.documentId(), sortDir);
-
-    if (cursorValues && cursorValues.length === 2) {
-      orderedQuery = orderedQuery.startAfter(cursorValues[0], cursorValues[1]);
-    }
-
-    const snap = await orderedQuery.limit(pageSize + 1).get();
-    const hasMore = snap.docs.length > pageSize;
-    const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
-
-    const records: AttendanceRecord[] = pageDocs.map((doc) => ({
+    const presentRecords: AttendanceRecord[] = attSnap.docs.map((doc) => ({
       ...(doc.data() as AttendanceRecord),
       attendanceId: doc.id,
+      attendanceStatus: 'Present',
     }));
 
-    const lastRecord = records[records.length - 1];
-    const nextCursor =
-      hasMore && lastRecord
-        ? encodeCursor([lastRecord.eventDateSnapshot || '', lastRecord.attendanceId])
-        : null;
+    const attendedEventIds = new Set(presentRecords.map((r) => r.eventId));
 
-    const pageCreditHours =
+    const absentRecords: AttendanceRecord[] = [];
+    eventsSnap.docs.forEach((doc) => {
+      const evt = doc.data() as NssEvent;
+      const eventId = doc.id;
+      const isPublishedOrCompleted = evt.status === 'Published' || evt.status === 'Completed';
+      if (!isPublishedOrCompleted || evt.eligibleForAttendance === false) {
+        return;
+      }
+      if (attendedEventIds.has(eventId)) {
+        return;
+      }
+
+      absentRecords.push({
+        attendanceId: `absent_${eventId}_${targetRegNo}`,
+        eventId,
+        semesterId: evt.semesterId,
+        eventNameSnapshot: evt.eventName,
+        eventDateSnapshot: evt.eventDate,
+        categorySnapshot: evt.category || 'NSS Activity',
+        semesterSnapshot: evt.semester,
+        registrationNumber: targetRegNo,
+        creditHoursSnapshot: 0,
+        eventCreditHours: evt.creditHours,
+        attendanceStatus: 'Absent',
+        markedBy: '',
+        uploadedAt: '',
+      });
+    });
+
+    const presentCount = presentRecords.length;
+    const absentCount = absentRecords.length;
+    const totalCreditHours =
       Math.round(
-        records.reduce((s, r) => s + (Number(r.creditHoursSnapshot) || 0), 0) * 100
+        presentRecords.reduce((s, r) => s + (Number(r.creditHoursSnapshot) || 0), 0) * 100
       ) / 100;
+
+    let combined: AttendanceRecord[] =
+      statusParam === 'Present'
+        ? presentRecords
+        : statusParam === 'Absent'
+          ? absentRecords
+          : [...presentRecords, ...absentRecords];
+
+    if (searchParam) {
+      combined = combined.filter(
+        (rec) =>
+          (rec.eventNameSnapshot || '').toLowerCase().includes(searchParam) ||
+          (rec.categorySnapshot || '').toLowerCase().includes(searchParam)
+      );
+    }
+
+    combined.sort((a, b) => {
+      const dateCmp =
+        sortDir === 'asc'
+          ? (a.eventDateSnapshot || '').localeCompare(b.eventDateSnapshot || '')
+          : (b.eventDateSnapshot || '').localeCompare(a.eventDateSnapshot || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (a.eventNameSnapshot || '').localeCompare(b.eventNameSnapshot || '');
+    });
+
+    const totalRecords = combined.length;
+    const pageRecords = combined.slice(offset, offset + pageSize);
+    const hasMore = offset + pageSize < totalRecords;
+    const nextCursor = hasMore ? encodeCursor([offset + pageSize]) : null;
 
     return jsonResponse(200, {
       registrationNumber: targetRegNo,
-      records,
-      totalRecords: countSnap.data().count,
-      totalCreditHours: pageCreditHours,
+      records: pageRecords,
+      totalRecords,
+      presentCount,
+      absentCount,
+      totalCreditHours,
       pageSize,
       nextCursor,
       hasMore,

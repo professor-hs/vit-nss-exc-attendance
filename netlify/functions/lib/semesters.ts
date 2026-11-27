@@ -113,6 +113,7 @@ export async function upsertSemester(params: {
   startDate: string;
   endDate: string;
   status: SemesterStatus;
+  facultyCount?: number;
   adminUid: string;
 }): Promise<SemesterRecord> {
   const db = getAdminDb();
@@ -121,6 +122,11 @@ export async function upsertSemester(params: {
   const now = new Date().toISOString();
 
   const existingData = existing.exists ? (existing.data() as SemesterRecord) : null;
+  const resolvedFacultyCount =
+    params.facultyCount && Number.isInteger(params.facultyCount) && params.facultyCount >= 1
+      ? params.facultyCount
+      : existingData?.facultyCount ?? 8;
+
   const record: SemesterRecord = {
     semesterId: params.semesterId,
     semesterName: params.semesterName.trim(),
@@ -128,6 +134,7 @@ export async function upsertSemester(params: {
     startDate: params.startDate.trim(),
     endDate: params.endDate.trim(),
     status: params.status,
+    facultyCount: resolvedFacultyCount,
     eligibleEventCount: existingData?.eligibleEventCount ?? 0,
     totalEventsCount: existingData?.totalEventsCount ?? 0,
     createdAt: existingData?.createdAt ?? now,

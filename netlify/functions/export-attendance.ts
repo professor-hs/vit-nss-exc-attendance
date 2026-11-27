@@ -1,10 +1,11 @@
 import type { Handler } from '@netlify/functions';
 import * as XLSX from 'xlsx';
-import type {
-  AttendanceRecord,
-  NssEvent,
-  StudentRosterEntry,
-  StudentSummaryDoc,
+import {
+  DEFAULT_SEMESTER_ID,
+  type AttendanceRecord,
+  type NssEvent,
+  type StudentRosterEntry,
+  type StudentSummaryDoc,
 } from '../../shared/types';
 import { recordAuditLog } from './lib/audit';
 import { authenticateRequest } from './lib/authMiddleware';
@@ -152,10 +153,41 @@ export const handler: Handler = async (event) => {
         summaryByRegNo.set(s.registrationNumber, s);
       });
 
-      let rosterEntries: StudentRosterEntry[] = rosterSnap.docs.map((doc) => ({
-        ...(doc.data() as StudentRosterEntry),
-        registrationNumber: doc.id,
-      }));
+      let rosterEntries: StudentRosterEntry[] =
+        targetSemesterId === DEFAULT_SEMESTER_ID
+          ? rosterSnap.docs
+              .map((doc) => ({
+                ...(doc.data() as StudentRosterEntry),
+                registrationNumber: doc.id,
+              }))
+              .filter(
+                (stu) =>
+                  !stu.semesterId ||
+                  stu.semesterId === DEFAULT_SEMESTER_ID ||
+                  Boolean(stu.semesterFaculties?.[DEFAULT_SEMESTER_ID]) ||
+                  Boolean(stu.semesterIds?.includes(DEFAULT_SEMESTER_ID))
+              )
+          : summariesSnap.docs
+              .map((doc) => {
+                const s = doc.data() as StudentSummaryDoc;
+                return {
+                  registrationNumber: s.registrationNumber,
+                  studentName: s.studentName || '',
+                  programme: s.programme || '',
+                  email: s.email || '',
+                  facultyId: s.facultyId || '',
+                  facultyName: s.facultyName || '',
+                  department: s.department || '',
+                  academicYear: s.academicYear || '',
+                  isActive: s.isActive !== false,
+                  linkedUid: s.linkedUid ?? null,
+                  importedAt: s.lastUpdated || '',
+                  importedBy: '',
+                  updatedAt: s.lastUpdated || '',
+                } satisfies StudentRosterEntry;
+              })
+              .sort((a, b) => a.registrationNumber.localeCompare(b.registrationNumber));
+
       if (facultyIdParam && facultyIdParam !== 'all') {
         rosterEntries = rosterEntries.filter((stu) => stu.facultyId === facultyIdParam);
       }
