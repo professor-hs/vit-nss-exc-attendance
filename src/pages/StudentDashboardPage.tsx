@@ -110,9 +110,6 @@ export function StudentDashboardPage() {
       ? records
       : records.filter((r) => r.attendanceStatus === statusFilter);
 
-  const pct = Math.min(100, Math.max(0, summary?.attendancePercentage ?? 0));
-  const minTarget = summary?.minimumAttendancePercent ?? 75;
-
   return (
     <StudentLayout>
       <div className="space-y-6">
@@ -266,9 +263,10 @@ export function StudentDashboardPage() {
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <StatCard
-                label="Total Eligible Events"
-                value={summary?.totalEventsConducted ?? 0}
-                helperText={`Published eligible events (${displaySemesterName})`}
+                label="Total EXC Credit Hours"
+                value={`${formatCreditHours(summary?.totalCreditHoursEarned ?? 0)} hrs`}
+                helperText="Total EXC credit hours summed from attended events"
+                accent="forest"
               />
               <StatCard
                 label="Events Attended"
@@ -277,47 +275,48 @@ export function StudentDashboardPage() {
                 accent="forest"
               />
               <StatCard
-                label="EXC Credit Hours Earned"
-                value={formatCreditHours(summary?.totalCreditHoursEarned ?? 0)}
-                helperText="Calculated from official event credit hours"
+                label="Published NSS Events"
+                value={summary?.totalEventsConducted ?? 0}
+                helperText={`Conducted in ${displaySemesterName}`}
               />
-              <StatCard
-                label="Attendance Percentage"
-                value={`${summary?.attendancePercentage ?? 0}%`}
-                helperText={
-                  summary && summary.denominator > 0
-                    ? `${summary.numerator} / ${summary.denominator} ${
-                        summary.calculationMode === 'credit_hours' ? 'credit hrs' : 'eligible events'
-                      }`
-                    : 'No eligible events published yet'
-                }
-                accent={pct >= minTarget ? 'forest' : 'default'}
-              />
+              <div className="card p-5">
+                <p className="text-xs font-medium tracking-wide text-subtle">
+                  Assigned NSS Faculty
+                </p>
+                <p
+                  className="mt-2.5 truncate text-xl font-semibold tracking-tight text-ink"
+                  title={displayFacultyName || 'Not Assigned Yet'}
+                >
+                  {displayFacultyName || 'Not Assigned'}
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-subtle">
+                  Your assigned NSS faculty coordinator
+                </p>
+              </div>
             </div>
           )}
         </section>
 
-        {/* Attendance Overview Progress Visualization */}
+        {/* EXC Credit Hours Summary Banner */}
         {summary && (
-          <section className="card-padded" aria-label="Attendance overview">
+          <section className="card-padded" aria-label="EXC credit hours summary">
             <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
               <div>
-                <h2 className="text-sm font-semibold text-ink">Attendance Overview</h2>
-                <p className="mt-0.5 text-xs text-subtle">{summary.policyExplanation}</p>
+                <h2 className="text-sm font-semibold text-ink">EXC Credit Hours Summary</h2>
+                <p className="mt-0.5 text-xs text-subtle">
+                  Total credit hours are calculated directly by summing the EXC credit hours of all
+                  NSS events you attended in {displaySemesterName}.
+                </p>
               </div>
               <div className="text-left sm:text-right">
-                <span className="text-lg font-semibold text-ink">
-                  {summary.attendancePercentage}%
+                <span className="text-xl font-semibold text-forest">
+                  {formatCreditHours(summary.totalCreditHoursEarned)} hrs
                 </span>
-                <span className="ml-2 text-xs text-subtle">Target: {minTarget}%</span>
+                <span className="ml-2 text-xs text-subtle">
+                  across {summary.eventsAttended}{' '}
+                  {summary.eventsAttended === 1 ? 'event' : 'events'}
+                </span>
               </div>
-            </div>
-
-            <div className="relative mt-4 h-2.5 w-full overflow-hidden rounded-full bg-line">
-              <div
-                className="h-full rounded-full bg-forest transition-all duration-300"
-                style={{ width: `${pct}%` }}
-              />
             </div>
           </section>
         )}

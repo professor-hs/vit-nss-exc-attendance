@@ -19,20 +19,8 @@ const FAQ_ITEMS = [
     a: 'Students must sign in with their verified institutional Google account ending in @vitstudent.ac.in. Personal Gmail accounts and external domains are rejected on both client and server.',
   },
   {
-    q: 'Why am I asked for my VIT Registration Number on first sign-in?',
-    a: 'Your registration number is verified against the official NSS student roster imported by administrators and matched to your authenticated VIT email. Once linked, it cannot be changed by a student independently, preventing unauthorized access to other students’ records.',
-  },
-  {
-    q: 'How is my EXC attendance percentage calculated?',
-    a: 'Attendance percentage is calculated dynamically from Firestore records as (Events Attended / Published Eligible Events for the selected semester) × 100. If no eligible events have been published yet, 0% is displayed with an explanation.',
-  },
-  {
     q: 'What if an NSS event I attended is missing from my dashboard?',
-    a: 'Attendance is uploaded by authorized NSS coordinators and attendance managers after each event. If an entry is missing after an event is marked Completed, contact your NSS coordinator with your registration number and event date.',
-  },
-  {
-    q: 'Can students view previous semesters’ NSS attendance?',
-    a: 'Yes. Every event and attendance record is bound to an academic semester (starting with Fall Semester 2026–27). Use the semester selector on your dashboard to review current or archived semesters.',
+    a: 'Attendance is uploaded by authorized NSS coordinators and attendance managers after each event. If an entry is missing after an event is marked Completed, contact your NSS Student coordinator with your registration number and event date.',
   },
 ];
 
@@ -294,31 +282,30 @@ export function LandingPage() {
                 {/* 4 Metric Tiles */}
                 <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <div className="rounded-xl border border-line bg-canvas/60 p-4">
-                    <p className="text-xs text-subtle">Total Eligible Events</p>
-                    <p className="mt-2 text-2xl font-semibold text-ink">4</p>
+                    <p className="text-xs text-subtle">Total EXC Credit Hours</p>
+                    <p className="mt-2 text-2xl font-semibold text-forest">9 hrs</p>
                   </div>
                   <div className="rounded-xl border border-line bg-canvas/60 p-4">
                     <p className="text-xs text-subtle">Events Attended</p>
                     <p className="mt-2 text-2xl font-semibold text-forest">3</p>
                   </div>
                   <div className="rounded-xl border border-line bg-canvas/60 p-4">
-                    <p className="text-xs text-subtle">EXC Credit Hours</p>
-                    <p className="mt-2 text-2xl font-semibold text-ink">9</p>
+                    <p className="text-xs text-subtle">Published Events</p>
+                    <p className="mt-2 text-2xl font-semibold text-ink">4</p>
                   </div>
                   <div className="rounded-xl border border-line bg-canvas/60 p-4">
-                    <p className="text-xs text-subtle">Attendance Percentage</p>
-                    <p className="mt-2 text-2xl font-semibold text-forest">75%</p>
+                    <p className="text-xs text-subtle">Assigned NSS Faculty</p>
+                    <p className="mt-2 truncate text-lg font-semibold text-ink">Faculty 1</p>
                   </div>
                 </div>
 
-                {/* Attendance Progress Visualization */}
+                {/* Credit Hours Summary */}
                 <div className="rounded-xl border border-line bg-canvas/50 p-4">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-ink">Semester Attendance Progress</span>
-                    <span className="text-subtle">3 of 4 eligible published events (75%)</span>
-                  </div>
-                  <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-line">
-                    <div className="h-full w-3/4 rounded-full bg-forest" />
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-ink">Total EXC Credit Hours Earned</span>
+                    <span className="font-semibold text-forest">
+                      9 hrs summed across 3 attended events (3 + 2 + 4 hrs)
+                    </span>
                   </div>
                 </div>
 
@@ -392,8 +379,8 @@ export function LandingPage() {
                 },
                 {
                   step: '04',
-                  title: 'Live EXC Credit & Attendance Tracking',
-                  desc: 'Your semester summary updates automatically with authoritative event credit hours, attendance percentage, and searchable participation history.',
+                  title: 'Live EXC Credit-Hour Tracking',
+                  desc: 'Your semester summary automatically sums the official EXC credit hours from every attended NSS event alongside your searchable participation history.',
                 },
               ].map((item) => (
                 <div
@@ -438,10 +425,10 @@ export function LandingPage() {
                   </p>
                 </div>
                 <div className="card-padded">
-                  <h3 className="text-sm font-semibold text-ink">Transparent Calculation</h3>
+                  <h3 className="text-sm font-semibold text-ink">Direct Credit-Hour Total</h3>
                   <p className="mt-2 text-sm leading-relaxed text-muted">
-                    See both your percentage and exact numerator/denominator of published eligible
-                    events alongside cumulative EXC credit hours.
+                    Every attended NSS event adds its official EXC credit hours directly to your
+                    cumulative semester total — clear, exact, and verifiable.
                   </p>
                 </div>
                 <div className="card-padded">
@@ -460,65 +447,13 @@ export function LandingPage() {
                 </div>
               </div>
             </div>
-
-            {/* Secure Administrative Management */}
-            <div className="grid grid-cols-1 gap-10 border-t border-line pt-16 lg:grid-cols-12 lg:items-start">
-              <div className="lg:col-span-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-forest">
-                  For NSS Administrators &amp; Faculty
-                </p>
-                <h2 className="mt-2.5 text-3xl font-semibold tracking-tight text-ink">
-                  Built for 2,000+ students and scalable to 10,000+.
-                </h2>
-                <p className="mt-4 text-sm leading-relaxed text-muted">
-                  A dedicated administration portal with granular role separation, batched Excel
-                  (.xlsx) attendance uploads, faculty roster management, semester controls, and
-                  audit logging.
-                </p>
-                <div className="mt-6">
-                  <Link to="/admin/login" className="btn-secondary text-xs">
-                    Open Administrator Sign In →
-                  </Link>
-                </div>
-              </div>
-              <div className="card-padded space-y-4 lg:col-span-7">
-                {[
-                  {
-                    label: 'Role-Based Access Control',
-                    detail:
-                      'Server-enforced permissions for Super Admin, NSS Admin, Faculty Coordinator, Attendance Manager, and Read-only Admin.',
-                  },
-                  {
-                    label: 'High-Volume Bulk Attendance Processing',
-                    detail:
-                      'Upload 2,000+ register numbers via Excel (.xlsx) with dry-run preview, atomic batched writes below Firestore limits, progress tracking, and idempotent retries.',
-                  },
-                  {
-                    label: 'Official Excel Reports & Audit Trail',
-                    detail:
-                      'Export event-wise, student-wise, and credit-hour Excel (.xlsx) workbooks from backend queries with every administrative action logged.',
-                  },
-                ].map((item, idx) => (
-                  <div
-                    key={item.label}
-                    className={idx > 0 ? 'border-t border-line pt-4' : undefined}
-                  >
-                    <h3 className="text-sm font-semibold text-ink">{item.label}</h3>
-                    <p className="mt-1 text-sm leading-relaxed text-muted">{item.detail}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         </section>
 
         {/* Frequently Asked Questions */}
         <section id="faq" className="border-t border-line bg-surface py-20">
           <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-forest">
-              Questions &amp; Answers
-            </p>
-            <h2 className="mt-2.5 text-3xl font-semibold tracking-tight text-ink">
+            <h2 className="text-3xl font-semibold tracking-tight text-ink">
               Frequently asked questions
             </h2>
 

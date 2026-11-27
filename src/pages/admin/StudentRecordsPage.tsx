@@ -32,7 +32,6 @@ export function StudentRecordsPage() {
   const [facultyFilter, setFacultyFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [pctFilter, setPctFilter] = useState<'ALL' | '75+' | '50-74' | '<50' | '0'>('ALL');
   const [pageSize, setPageSize] = useState<25 | 50>(25);
 
   const [cursorStack, setCursorStack] = useState<Array<string | undefined>>([undefined]);
@@ -101,7 +100,6 @@ export function StudentRecordsPage() {
         semesterId,
         facultyId: facultyFilter !== 'all' ? facultyFilter : undefined,
         search: debouncedSearch || undefined,
-        pctFilter,
         pageSize,
         cursor: currentCursor,
       });
@@ -114,7 +112,7 @@ export function StudentRecordsPage() {
     } finally {
       setLoading(false);
     }
-  }, [semesterId, facultyFilter, debouncedSearch, pctFilter, pageSize, currentCursor]);
+  }, [semesterId, facultyFilter, debouncedSearch, pageSize, currentCursor]);
 
   useEffect(() => {
     void loadRecords();
@@ -304,22 +302,6 @@ export function StudentRecordsPage() {
             </select>
 
             <select
-              aria-label="Filter by attendance percentage"
-              value={pctFilter}
-              onChange={(e) => {
-                setPctFilter(e.target.value as typeof pctFilter);
-                setCursorStack([undefined]);
-              }}
-              className="input-field w-auto py-2 text-xs"
-            >
-              <option value="ALL">All Attendance %</option>
-              <option value="75+">75% and above</option>
-              <option value="50-74">50% – 74%</option>
-              <option value="<50">Below 50%</option>
-              <option value="0">0% Attendance</option>
-            </select>
-
-            <select
               aria-label="Page size"
               value={pageSize}
               onChange={(e) => {
@@ -359,8 +341,7 @@ export function StudentRecordsPage() {
                       <th className="px-4 py-3">NSS Faculty</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3 text-right">Events</th>
-                      <th className="px-4 py-3 text-right">EXC Hours</th>
-                      <th className="px-4 py-3 text-right">Attendance %</th>
+                      <th className="px-4 py-3 text-right">Total EXC Hours</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -403,20 +384,17 @@ export function StudentRecordsPage() {
                           )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-right text-muted">
-                          {stu.eventsAttended} / {stu.eligibleEventsCount}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-right font-semibold text-ink">
-                          {formatCreditHours(stu.totalCreditHours)} hrs
+                          {stu.eventsAttended}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-right">
                           <span
                             className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
-                              stu.attendancePercentage >= 75
+                              stu.totalCreditHours > 0
                                 ? 'bg-sage text-forest-dark'
                                 : 'bg-canvas text-ink'
                             }`}
                           >
-                            {stu.attendancePercentage}%
+                            {formatCreditHours(stu.totalCreditHours)} hrs
                           </span>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-right">

@@ -3,6 +3,7 @@ import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 
 let adminApp: App | null = null;
+let adminDb: Firestore | null = null;
 
 function formatPrivateKey(rawKey: string | undefined): string {
   if (!rawKey) return '';
@@ -53,5 +54,13 @@ export function getAdminAuth(): Auth {
 }
 
 export function getAdminDb(): Firestore {
-  return getFirestore(getAdminApp());
+  if (adminDb) return adminDb;
+  const db = getFirestore(getAdminApp());
+  try {
+    db.settings({ ignoreUndefinedProperties: true });
+  } catch {
+    // Ignore if Firestore settings were already initialized in this runtime instance
+  }
+  adminDb = db;
+  return adminDb;
 }

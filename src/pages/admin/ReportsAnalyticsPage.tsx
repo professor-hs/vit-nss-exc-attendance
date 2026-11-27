@@ -80,7 +80,6 @@ export function ReportsAnalyticsPage() {
 
   const topEvent = [...filteredEvents].sort((a, b) => b.attendees - a.attendees)[0] ?? null;
   const semesterOptions = data?.semesters?.length ? data.semesters : semesters;
-  const totalStudents = data?.stats.totalRegisteredStudents || 0;
 
   return (
     <AdminLayout>
@@ -185,7 +184,7 @@ export function ReportsAnalyticsPage() {
               {
                 type: 'student-wise' as const,
                 label: 'Student Reports',
-                desc: 'Attendance % per registered student (.xlsx)',
+                desc: 'Total EXC credit hours & events attended (.xlsx)',
               },
               {
                 type: 'credit-summary' as const,
@@ -277,10 +276,10 @@ export function ReportsAnalyticsPage() {
 
               <div className="card-padded">
                 <h2 className="text-sm font-semibold text-ink">
-                  Attendance Percentage Distribution
+                  EXC Credit Hours Distribution
                 </h2>
                 <p className="mb-4 text-xs text-subtle">
-                  Registered students grouped across percentage brackets
+                  Registered students grouped by cumulative EXC credit hours earned
                 </p>
                 <div className="h-72 w-full">
                   <ResponsiveContainer width="100%" height="100%">
@@ -317,35 +316,31 @@ export function ReportsAnalyticsPage() {
                         <th className="px-5 py-3">Date</th>
                         <th className="px-5 py-3">Status</th>
                         <th className="px-5 py-3 text-right">Attendees</th>
-                        <th className="px-5 py-3 text-right">Participation %</th>
+                        <th className="px-5 py-3 text-right">Credit Hrs / Student</th>
                         <th className="px-5 py-3 text-right">Total EXC Hours</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line bg-surface">
-                      {filteredEvents.map((e) => {
-                        const partPct =
-                          totalStudents > 0
-                            ? Math.round((e.attendees / totalStudents) * 1000) / 10
-                            : 0;
-                        return (
-                          <tr key={e.eventId} className="hover:bg-canvas/60">
-                            <td className="px-5 py-3 font-medium text-ink">{e.eventName}</td>
-                            <td className="px-5 py-3 text-muted">
-                              {formatEventDate(e.eventDate)}
-                            </td>
-                            <td className="px-5 py-3">
-                              <EventStatusBadge status={e.status} />
-                            </td>
-                            <td className="px-5 py-3 text-right font-semibold text-ink">
-                              {e.attendees.toLocaleString()}
-                            </td>
-                            <td className="px-5 py-3 text-right text-muted">{partPct}%</td>
-                            <td className="px-5 py-3 text-right font-semibold text-forest">
-                              {formatCreditHours(e.totalHoursDistributed)} hrs
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {filteredEvents.map((e) => (
+                        <tr key={e.eventId} className="hover:bg-canvas/60">
+                          <td className="px-5 py-3 font-medium text-ink">{e.eventName}</td>
+                          <td className="px-5 py-3 text-muted">
+                            {formatEventDate(e.eventDate)}
+                          </td>
+                          <td className="px-5 py-3">
+                            <EventStatusBadge status={e.status} />
+                          </td>
+                          <td className="px-5 py-3 text-right font-semibold text-ink">
+                            {e.attendees.toLocaleString()}
+                          </td>
+                          <td className="px-5 py-3 text-right text-muted">
+                            {formatCreditHours(e.creditHours)} hrs
+                          </td>
+                          <td className="px-5 py-3 text-right font-semibold text-forest">
+                            {formatCreditHours(e.totalHoursDistributed)} hrs
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>

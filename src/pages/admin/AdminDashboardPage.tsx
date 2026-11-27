@@ -216,16 +216,16 @@ export function AdminDashboardPage() {
 
               <div className="card-padded lg:col-span-5">
                 <div className="mb-4">
-                  <h2 className="text-sm font-semibold text-ink">Attendance Distribution</h2>
+                  <h2 className="text-sm font-semibold text-ink">EXC Credit Hours Distribution</h2>
                   <p className="text-xs text-subtle">
-                    Registered students grouped by attendance percentage
+                    Registered students grouped by total EXC credit hours earned
                   </p>
                 </div>
 
                 {data.stats.totalRegisteredStudents === 0 ? (
                   <EmptyState
                     title="No students imported"
-                    description="Import the official student roster CSV to track participation distribution."
+                    description="Upload the student Excel (.xlsx) list in Faculties & Roster to track credit-hour distribution."
                   />
                 ) : (
                   <div className="h-72 w-full">

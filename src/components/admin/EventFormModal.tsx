@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { EventStatus, NssEvent, SemesterRecord } from '@shared/types';
 import {
-  EVENT_CATEGORIES,
   EVENT_STATUSES,
   validateEventPayload,
 } from '@shared/validation';
@@ -32,7 +31,7 @@ export function EventFormModal({
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [venue, setVenue] = useState('');
-  const [category, setCategory] = useState<string>(EVENT_CATEGORIES[0]);
+  const [category, setCategory] = useState('');
   const [semesterId, setSemesterId] = useState(defaultSemesterId);
   const [creditHours, setCreditHours] = useState('2');
   const [eligibleForAttendance, setEligibleForAttendance] = useState(true);
@@ -51,7 +50,7 @@ export function EventFormModal({
       setStartTime(editingEvent.startTime || '');
       setEndTime(editingEvent.endTime || '');
       setVenue(editingEvent.venue || '');
-      setCategory(editingEvent.category || EVENT_CATEGORIES[0]);
+      setCategory(editingEvent.category || '');
       setSemesterId(editingEvent.semesterId || defaultSemesterId);
       setCreditHours(String(editingEvent.creditHours));
       setEligibleForAttendance(editingEvent.eligibleForAttendance !== false);
@@ -64,7 +63,7 @@ export function EventFormModal({
       setStartTime('');
       setEndTime('');
       setVenue('');
-      setCategory(EVENT_CATEGORIES[0]);
+      setCategory('');
       setSemesterId(defaultSemesterId);
       setCreditHours('2');
       setEligibleForAttendance(true);
@@ -227,20 +226,17 @@ export function EventFormModal({
 
           <div>
             <label htmlFor="category" className="label-text">
-              Event Category
+              Event Category <span className="text-danger">*</span>
             </label>
-            <select
+            <input
               id="category"
+              type="text"
               className="input-field"
+              placeholder="e.g., Blood Donation, Village Camp, Awareness Rally"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-            >
-              {EVENT_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+              required
+            />
           </div>
         </div>
 
@@ -307,9 +303,9 @@ export function EventFormModal({
             className="mt-0.5 h-4 w-4 rounded border-line text-forest focus:ring-forest"
           />
           <span>
-            <strong className="font-semibold text-ink">Eligible for EXC Attendance Percentage</strong>
+            <strong className="font-semibold text-ink">Eligible for EXC Credit Hours</strong>
             <span className="mt-0.5 block text-subtle">
-              Include this event in the semester eligible event count denominator.
+              Count this event&apos;s EXC credit hours toward students&apos; semester total.
             </span>
           </span>
         </label>

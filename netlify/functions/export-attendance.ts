@@ -146,7 +146,6 @@ export const handler: Handler = async (event) => {
         db.collection('studentSummaries').where('semesterId', '==', targetSemesterId).get(),
       ]);
 
-      const eligibleEvents = semesterDoc?.eligibleEventCount ?? 0;
       const summaryByRegNo = new Map<string, StudentSummaryDoc>();
       summariesSnap.docs.forEach((doc) => {
         const s = doc.data() as StudentSummaryDoc;
@@ -174,9 +173,7 @@ export const handler: Handler = async (event) => {
             'Semester',
             'Account Verified',
             'Events Attended',
-            'Eligible Events',
             'Total EXC Credit Hours',
-            'Attendance Percentage (%)',
           ],
           rosterEntries.map((stu, idx) => {
             const sum = summaryByRegNo.get(stu.registrationNumber);
@@ -190,9 +187,7 @@ export const handler: Handler = async (event) => {
               semesterDoc?.semesterName ?? targetSemesterId,
               stu.linkedUid ? 'Yes' : 'No',
               sum?.eventsAttended ?? 0,
-              eligibleEvents,
               sum?.totalCreditHours ?? 0,
-              sum?.attendancePercentage ?? 0,
             ];
           })
         );
@@ -211,7 +206,6 @@ export const handler: Handler = async (event) => {
           'Semester',
           'Total EXC Credit Hours Earned',
           'Events Attended',
-          'Attendance Percentage (%)',
           'Last Updated',
         ],
         rosterEntries.map((stu, idx) => {
@@ -226,7 +220,6 @@ export const handler: Handler = async (event) => {
             semesterDoc?.semesterName ?? targetSemesterId,
             sum?.totalCreditHours ?? 0,
             sum?.eventsAttended ?? 0,
-            sum?.attendancePercentage ?? 0,
             sum?.lastUpdated ?? '',
           ];
         })

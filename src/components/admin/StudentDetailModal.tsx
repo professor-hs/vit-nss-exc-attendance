@@ -121,6 +121,12 @@ export function StudentDetailModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-lg border border-line bg-canvas p-3.5">
+              <p className="text-xs text-subtle">Total EXC Credit Hours</p>
+              <p className="mt-1 text-xl font-semibold text-forest">
+                {formatCreditHours(student.totalCreditHours)} hrs
+              </p>
+            </div>
+            <div className="rounded-lg border border-line bg-canvas p-3.5">
               <p className="text-xs text-subtle">Events Attended</p>
               <p className="mt-1 text-xl font-semibold text-ink">
                 {student.eventsAttended}{' '}
@@ -130,15 +136,9 @@ export function StudentDetailModal({
               </p>
             </div>
             <div className="rounded-lg border border-line bg-canvas p-3.5">
-              <p className="text-xs text-subtle">Total EXC Credit Hours</p>
-              <p className="mt-1 text-xl font-semibold text-forest">
-                {formatCreditHours(student.totalCreditHours)} hrs
-              </p>
-            </div>
-            <div className="rounded-lg border border-line bg-canvas p-3.5">
-              <p className="text-xs text-subtle">Attendance Percentage</p>
-              <p className="mt-1 text-xl font-semibold text-ink">
-                {student.attendancePercentage}%
+              <p className="text-xs text-subtle">NSS Faculty</p>
+              <p className="mt-1 truncate text-base font-semibold text-ink">
+                {student.facultyName || 'Unassigned'}
               </p>
             </div>
           </div>

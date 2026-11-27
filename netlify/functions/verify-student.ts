@@ -118,15 +118,16 @@ export const handler: Handler = async (event) => {
         ...existingUser,
         uid: authCtx.uid,
         email: authCtx.email,
-        displayName: rosterData.studentName || existingUser.displayName || authCtx.displayName,
+        displayName:
+          rosterData.studentName || existingUser.displayName || authCtx.displayName || '',
         programme: rosterData.programme || existingUser.programme || '',
         facultyId: rosterData.facultyId || existingUser.facultyId || null,
         facultyName: rosterData.facultyName || existingUser.facultyName || '',
-        department: rosterData.department || existingUser.department,
-        academicYear: rosterData.academicYear || existingUser.academicYear,
+        department: rosterData.department || existingUser.department || '',
+        academicYear: rosterData.academicYear || existingUser.academicYear || '',
         registrationNumber: regNo,
         role: authCtx.role,
-        adminRole: authCtx.adminRole,
+        adminRole: authCtx.adminRole ?? null,
         isVerified: true,
         updatedAt: now,
       };
@@ -150,6 +151,7 @@ export const handler: Handler = async (event) => {
         registrationNumber: regNo,
         isVerified: true,
         linkedUid: authCtx.uid,
+        email: authCtx.email,
       }),
       invalidateDashboardCache(),
       recordAuditLog({

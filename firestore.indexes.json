@@ -89,6 +89,14 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "semesterId", "order": "ASCENDING" },
+        { "fieldPath": "totalCreditHours", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "studentSummaries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "semesterId", "order": "ASCENDING" },
         { "fieldPath": "totalCreditHours", "order": "DESCENDING" },
         { "fieldPath": "registrationNumber", "order": "ASCENDING" }
       ]

@@ -195,8 +195,11 @@ export async function authenticateRequest(
       displayName: existing.displayName || displayName || '',
       photoURL: photoURL || existing.photoURL || '',
       registrationNumber: existing.registrationNumber ?? null,
-      department: existing.department,
-      academicYear: existing.academicYear,
+      programme: existing.programme || '',
+      facultyId: existing.facultyId ?? null,
+      facultyName: existing.facultyName || '',
+      department: existing.department || '',
+      academicYear: existing.academicYear || '',
       role, // Always server-authoritative
       adminRole,
       isVerified: Boolean(existing.isVerified && existing.registrationNumber),

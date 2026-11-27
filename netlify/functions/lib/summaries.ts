@@ -283,6 +283,7 @@ export async function syncVerificationToStudentSummaries(params: {
   registrationNumber: string;
   isVerified: boolean;
   linkedUid: string | null;
+  email?: string;
 }): Promise<void> {
   const db = getAdminDb();
   const regNo = normalizeRegistrationNumber(params.registrationNumber);
@@ -300,6 +301,7 @@ export async function syncVerificationToStudentSummaries(params: {
       batch.update(doc.ref, {
         isVerified: params.isVerified,
         linkedUid: params.linkedUid,
+        ...(params.email ? { email: params.email } : {}),
         lastUpdated: now,
       });
     });
@@ -410,48 +412,61 @@ export async function computeAdminDashboardData(params: {
     uploadId: doc.id,
   }));
 
-  // Compute attendance distribution using O(1) indexed `.count()` aggregations on studentSummaries
+  // Compute EXC credit-hour distribution using O(1) indexed `.count()` aggregations on studentSummaries
+  // Wrapped safely so dashboard never 500s while an index finishes building
   const activeSemesterId =
     semesterId === 'ALL' ? policy.activeSemesterId : semesterId;
 
-  const summaryBase = db
-    .collection('studentSummaries')
-    .where('semesterId', '==', activeSemesterId);
-
-  const [b0, b1, b25, b50, b75, totalSummariesCount] = await Promise.all([
-    summaryBase.where('attendancePercentage', '==', 0).count().get(),
-    summaryBase
-      .where('attendancePercentage', '>', 0)
-      .where('attendancePercentage', '<', 25)
-      .count()
-      .get(),
-    summaryBase
-      .where('attendancePercentage', '>=', 25)
-      .where('attendancePercentage', '<', 50)
-      .count()
-      .get(),
-    summaryBase
-      .where('attendancePercentage', '>=', 50)
-      .where('attendancePercentage', '<', 75)
-      .count()
-      .get(),
-    summaryBase.where('attendancePercentage', '>=', 75).count().get(),
-    summaryBase.count().get(),
-  ]);
-
   const totalRegisteredStudents = totalStudentsSnap.data().count;
-  const studentsWithoutSummaryYet = Math.max(
-    0,
-    totalRegisteredStudents - totalSummariesCount.data().count
-  );
-
-  const attendanceDistribution = [
-    { bucket: '0%', count: b0.data().count + studentsWithoutSummaryYet },
-    { bucket: '1–24%', count: b1.data().count },
-    { bucket: '25–49%', count: b25.data().count },
-    { bucket: '50–74%', count: b50.data().count },
-    { bucket: '75–100%', count: b75.data().count },
+  let attendanceDistribution = [
+    { bucket: '0 hrs', count: totalRegisteredStudents },
+    { bucket: '1–5 hrs', count: 0 },
+    { bucket: '6–15 hrs', count: 0 },
+    { bucket: '16–30 hrs', count: 0 },
+    { bucket: '30+ hrs', count: 0 },
   ];
+
+  try {
+    const summaryBase = db
+      .collection('studentSummaries')
+      .where('semesterId', '==', activeSemesterId);
+
+    const [b0, b1, b6, b16, b30, totalSummariesCount] = await Promise.all([
+      summaryBase.where('totalCreditHours', '==', 0).count().get(),
+      summaryBase
+        .where('totalCreditHours', '>', 0)
+        .where('totalCreditHours', '<=', 5)
+        .count()
+        .get(),
+      summaryBase
+        .where('totalCreditHours', '>', 5)
+        .where('totalCreditHours', '<=', 15)
+        .count()
+        .get(),
+      summaryBase
+        .where('totalCreditHours', '>', 15)
+        .where('totalCreditHours', '<=', 30)
+        .count()
+        .get(),
+      summaryBase.where('totalCreditHours', '>', 30).count().get(),
+      summaryBase.count().get(),
+    ]);
+
+    const studentsWithoutSummaryYet = Math.max(
+      0,
+      totalRegisteredStudents - totalSummariesCount.data().count
+    );
+
+    attendanceDistribution = [
+      { bucket: '0 hrs', count: b0.data().count + studentsWithoutSummaryYet },
+      { bucket: '1–5 hrs', count: b1.data().count },
+      { bucket: '6–15 hrs', count: b6.data().count },
+      { bucket: '16–30 hrs', count: b16.data().count },
+      { bucket: '30+ hrs', count: b30.data().count },
+    ];
+  } catch (distErr) {
+    console.warn('[AdminDashboard] Credit-hour distribution index fallback:', distErr);
+  }
 
   const matchedSemester = semesters.find((s) => s.semesterId === semesterId);
   const semesterName =
