@@ -1,0 +1,355 @@
+import type { Handler } from '@netlify/functions';
+import type {
+  AttendanceRecord,
+  AttendanceRejectionItem,
+  AttendanceUploadLog,
+  AttendanceUploadPreview,
+  NssEvent,
+  StudentRosterEntry,
+  UploadBatchDoc,
+} from '../../shared/types';
+import {
+  buildAttendanceDocId,
+  chunkArray,
+  isValidVitRegistrationNumber,
+  normalizeRegistrationNumber,
+} from '../../shared/validation';
+import { recordAuditLog } from './lib/audit';
+import { authenticateRequest } from './lib/authMiddleware';
+import {
+  processSingleUploadBatch,
+  SAFE_STUDENTS_PER_BATCH,
+} from './lib/bulkUploadProcessor';
+import { getAdminDb } from './lib/firebaseAdmin';
+import {
+  handleError,
+  HttpError,
+  jsonResponse,
+  parseJsonBody,
+  requireMethod,
+} from './lib/http';
+import { enforceRateLimit } from './lib/rateLimit';
+import { fetchDocsInChunks, invalidateDashboardCache } from './lib/summaries';
+
+interface UploadAttendanceRequest {
+  mode?: 'preview' | 'init_job' | 'process_batch' | 'retry_failed';
+  dryRun?: boolean; // Backward-compatible flag
+  eventId?: string;
+  registrationNumbers?: string[];
+  source?: 'manual' | 'csv';
+  uploadId?: string;
+  batchIndex?: number;
+}
+
+const MAX_RECORDS_PER_UPLOAD = 15_000;
+const MAX_REJECTED_ITEMS_IN_RESPONSE = 500;
+
+async function validateAttendanceList(eventId: string, rawList: string[]) {
+  const db = getAdminDb();
+  const eventSnap = await db.collection('events').doc(eventId).get();
+  if (!eventSnap.exists) {
+    throw new HttpError(404, 'Selected event was not found.', 'EVENT_NOT_FOUND');
+  }
+
+  const nssEvent = eventSnap.data() as NssEvent;
+  if (nssEvent.status === 'Archived') {
+    throw new HttpError(
+      400,
+      'Cannot upload attendance to an archived event. Restore the event first if needed.',
+      'EVENT_ARCHIVED'
+    );
+  }
+
+  const seen = new Set<string>();
+  const candidateRegNos: string[] = [];
+  const rejected: AttendanceRejectionItem[] = [];
+
+  let duplicateCount = 0;
+  let invalidCount = 0;
+
+  for (const rawItem of rawList) {
+    const normalized = normalizeRegistrationNumber(String(rawItem ?? ''));
+    if (!normalized) continue;
+
+    if (!isValidVitRegistrationNumber(normalized)) {
+      invalidCount += 1;
+      if (rejected.length < MAX_REJECTED_ITEMS_IN_RESPONSE) {
+        rejected.push({
+          registrationNumber: normalized,
+          reason: 'INVALID_FORMAT',
+          message: 'Invalid VIT registration number format (expected e.g. 23MID0283).',
+        });
+      }
+      continue;
+    }
+
+    if (seen.has(normalized)) {
+      duplicateCount += 1;
+      if (rejected.length < MAX_REJECTED_ITEMS_IN_RESPONSE) {
+        rejected.push({
+          registrationNumber: normalized,
+          reason: 'DUPLICATE_IN_SUBMISSION',
+          message: 'Duplicate entry within this upload submission.',
+        });
+      }
+      continue;
+    }
+
+    seen.add(normalized);
+    candidateRegNos.push(normalized);
+  }
+
+  const attendanceDocIds = candidateRegNos.map((regNo) =>
+    buildAttendanceDocId(eventId, regNo)
+  );
+
+  const [rosterMap, existingAttendanceMap] = await Promise.all([
+    fetchDocsInChunks<StudentRosterEntry>('studentRoster', candidateRegNos),
+    fetchDocsInChunks<AttendanceRecord>('attendance', attendanceDocIds),
+  ]);
+
+  const validRegistrationNumbers: string[] = [];
+  let notInRosterCount = 0;
+  let alreadyMarkedCount = 0;
+
+  for (const regNo of candidateRegNos) {
+    const rosterEntry = rosterMap.get(regNo);
+    if (!rosterEntry || rosterEntry.isActive === false) {
+      notInRosterCount += 1;
+      if (rejected.length < MAX_REJECTED_ITEMS_IN_RESPONSE) {
+        rejected.push({
+          registrationNumber: regNo,
+          reason: 'NOT_IN_ROSTER',
+          message: 'Registration number is not present in the active authorized student roster.',
+        });
+      }
+      continue;
+    }
+
+    const attendanceId = buildAttendanceDocId(eventId, regNo);
+    if (existingAttendanceMap.has(attendanceId)) {
+      alreadyMarkedCount += 1;
+      if (rejected.length < MAX_REJECTED_ITEMS_IN_RESPONSE) {
+        rejected.push({
+          registrationNumber: regNo,
+          reason: 'ALREADY_MARKED',
+          message: 'Attendance is already recorded for this student and event.',
+        });
+      }
+      continue;
+    }
+
+    validRegistrationNumbers.push(regNo);
+  }
+
+  const totalSubmitted =
+    validRegistrationNumbers.length +
+    duplicateCount +
+    invalidCount +
+    notInRosterCount +
+    alreadyMarkedCount;
+
+  const totalRejectedCount =
+    duplicateCount + invalidCount + notInRosterCount + alreadyMarkedCount;
+
+  const validStudentPreview = validRegistrationNumbers.slice(0, 100).map((regNo) => {
+    const entry = rosterMap.get(regNo);
+    return {
+      registrationNumber: regNo,
+      studentName: entry?.studentName || '',
+      email: entry?.email || '',
+      department: entry?.department || '',
+    };
+  });
+
+  const preview: AttendanceUploadPreview = {
+    eventId,
+    eventName: nssEvent.eventName,
+    eventDate: nssEvent.eventDate,
+    semesterId: nssEvent.semesterId || 'fall_2026_27',
+    semesterName: nssEvent.semester || 'Fall Semester 2026–27',
+    creditHours: nssEvent.creditHours,
+    totalSubmitted,
+    validCount: validRegistrationNumbers.length,
+    duplicateCount,
+    invalidCount,
+    notInRosterCount,
+    alreadyMarkedCount,
+    estimatedBatches: Math.ceil(validRegistrationNumbers.length / SAFE_STUDENTS_PER_BATCH),
+    batchSize: SAFE_STUDENTS_PER_BATCH,
+    validRegistrationNumbers,
+    validStudentPreview,
+    rejected,
+    rejectedTruncated: totalRejectedCount > MAX_REJECTED_ITEMS_IN_RESPONSE,
+  };
+
+  return { preview, nssEvent };
+}
+
+export const handler: Handler = async (event) => {
+  try {
+    requireMethod(event, ['POST']);
+    const authCtx = await authenticateRequest(event, {
+      requireAdmin: true,
+      requiredPermission: 'upload_attendance',
+    });
+    enforceRateLimit(`upload-attendance:${authCtx.uid}`, 120, 5 * 60 * 1000);
+
+    const body = parseJsonBody<UploadAttendanceRequest>(event);
+    const mode =
+      body.mode ?? (body.dryRun === true ? 'preview' : 'init_job');
+
+    // MODE 1: Process a single batch of an existing upload job (idempotent, ~200 students = ~400 writes)
+    if (mode === 'process_batch') {
+      const uploadId = (body.uploadId ?? '').trim();
+      const batchIndex = Number(body.batchIndex);
+      if (!uploadId || !Number.isInteger(batchIndex) || batchIndex < 0) {
+        throw new HttpError(400, 'Valid uploadId and batchIndex are required.', 'INVALID_BATCH');
+      }
+
+      const outcome = await processSingleUploadBatch(uploadId, batchIndex);
+      return jsonResponse(200, outcome);
+    }
+
+    // MODE 2: Safely retry all failed batches for an upload job without duplicating records
+    if (mode === 'retry_failed') {
+      const uploadId = (body.uploadId ?? '').trim();
+      if (!uploadId) {
+        throw new HttpError(400, 'uploadId is required to retry failed batches.', 'MISSING_UPLOAD_ID');
+      }
+
+      const db = getAdminDb();
+      const uploadSnap = await db.collection('attendanceUploads').doc(uploadId).get();
+      if (!uploadSnap.exists) {
+        throw new HttpError(404, 'Upload job not found.', 'UPLOAD_NOT_FOUND');
+      }
+
+      const job = uploadSnap.data() as AttendanceUploadLog;
+      const failedIndexes = job.failedBatches ?? [];
+      if (failedIndexes.length === 0) {
+        return jsonResponse(200, {
+          uploadJob: job,
+          retriedCount: 0,
+          message: 'No failed batches to retry.',
+        });
+      }
+
+      let latestJob = job;
+      for (const idx of failedIndexes) {
+        const res = await processSingleUploadBatch(uploadId, idx);
+        latestJob = res.uploadJob;
+      }
+
+      await invalidateDashboardCache(latestJob.semesterId);
+      await recordAuditLog({
+        action: 'ATTENDANCE_BATCH_RETRIED',
+        performedBy: authCtx.uid,
+        performedByEmail: authCtx.email,
+        eventId: latestJob.eventId,
+        semesterId: latestJob.semesterId,
+        description: `Retried ${failedIndexes.length} failed batch(es) for upload ${uploadId}. Total accepted is now ${latestJob.totalAccepted}.`,
+        affectedRecords: latestJob.totalAccepted,
+      });
+
+      return jsonResponse(200, {
+        uploadJob: latestJob,
+        retriedCount: failedIndexes.length,
+        message: `Retried ${failedIndexes.length} failed batch(es).`,
+      });
+    }
+
+    // MODE 3 & 4: Preview or Initialize Scalable Bulk Upload Job
+    const eventId = (body.eventId ?? '').trim();
+    const rawList = Array.isArray(body.registrationNumbers) ? body.registrationNumbers : [];
+    const source: 'manual' | 'csv' = body.source === 'csv' ? 'csv' : 'manual';
+
+    if (!eventId) {
+      throw new HttpError(400, 'Please select an event before uploading attendance.', 'MISSING_EVENT_ID');
+    }
+    if (rawList.length === 0) {
+      throw new HttpError(400, 'No registration numbers were submitted.', 'EMPTY_SUBMISSION');
+    }
+    if (rawList.length > MAX_RECORDS_PER_UPLOAD) {
+      throw new HttpError(
+        400,
+        `A single upload cannot exceed ${MAX_RECORDS_PER_UPLOAD.toLocaleString()} registration numbers.`,
+        'TOO_MANY_RECORDS'
+      );
+    }
+
+    const { preview } = await validateAttendanceList(eventId, rawList);
+
+    if (mode === 'preview') {
+      return jsonResponse(200, preview);
+    }
+
+    // Initialize queued upload job + batch documents (200 students / batch -> <= 402 Firestore writes/batch)
+    const db = getAdminDb();
+    const uploadRef = db.collection('attendanceUploads').doc();
+    const now = new Date().toISOString();
+    const chunks = chunkArray(preview.validRegistrationNumbers, SAFE_STUDENTS_PER_BATCH);
+
+    const jobDoc: AttendanceUploadLog & { baseAlreadyExistingCount: number } = {
+      uploadId: uploadRef.id,
+      eventId: preview.eventId,
+      eventName: preview.eventName,
+      semesterId: preview.semesterId,
+      uploadedBy: authCtx.uid,
+      uploadedByEmail: authCtx.email,
+      source,
+      totalSubmitted: preview.totalSubmitted,
+      totalValid: preview.validCount,
+      totalAccepted: 0,
+      totalRejected:
+        preview.duplicateCount +
+        preview.invalidCount +
+        preview.notInRosterCount +
+        preview.alreadyMarkedCount,
+      alreadyExistingCount: preview.alreadyMarkedCount,
+      baseAlreadyExistingCount: preview.alreadyMarkedCount,
+      invalidCount: preview.invalidCount,
+      duplicateCount: preview.duplicateCount,
+      notInRosterCount: preview.notInRosterCount,
+      failedCount: 0,
+      totalBatches: chunks.length,
+      completedBatches: 0,
+      failedBatches: [],
+      batchSize: SAFE_STUDENTS_PER_BATCH,
+      timestamp: now,
+      updatedAt: now,
+      uploadStatus: chunks.length === 0 ? 'completed' : 'queued',
+      ...(chunks.length === 0 ? { completedAt: now } : {}),
+    };
+
+    // Persist job + batch manifests atomically (max ~75 batch docs for 15,000 students, well under 500 writes)
+    const initBatch = db.batch();
+    initBatch.set(uploadRef, jobDoc);
+
+    chunks.forEach((regChunk, idx) => {
+      const batchDoc: UploadBatchDoc = {
+        batchIndex: idx,
+        registrationNumbers: regChunk,
+        status: 'pending',
+        acceptedCount: 0,
+        alreadyMarkedCount: 0,
+        failedCount: 0,
+        attempts: 0,
+        updatedAt: now,
+      };
+      initBatch.set(uploadRef.collection('batches').doc(String(idx)), batchDoc);
+    });
+
+    await initBatch.commit();
+
+    return jsonResponse(202, {
+      uploadJob: jobDoc,
+      preview,
+      message:
+        chunks.length === 0
+          ? 'No new attendance records to write.'
+          : `Upload job ${uploadRef.id} queued across ${chunks.length} safe batch(es) of up to ${SAFE_STUDENTS_PER_BATCH} records each.`,
+    });
+  } catch (err) {
+    return handleError(err);
+  }
+};

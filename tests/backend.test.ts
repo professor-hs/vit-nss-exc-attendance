@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { decodeCursor, encodeCursor } from '../netlify/functions/lib/cursor';
+import { csvResponse, handleError, HttpError, jsonResponse } from '../netlify/functions/lib/http';
+import { enforceRateLimit } from '../netlify/functions/lib/rateLimit';
+import { hasAdminPermission, isValidAdminRole } from '../shared/roles';
+import { buildAttendanceDocId, chunkArray } from '../shared/validation';
+
+describe('Backend Cursor Pagination Codec', () => {
+  it('round-trips string and numeric cursor tuples safely', () => {
+    const encoded = encodeCursor([87.5, '23MID0283']);
+    expect(typeof encoded).toBe('string');
+    expect(decodeCursor(encoded)).toEqual([87.5, '23MID0283']);
+  });
+
+  it('returns null gracefully on malformed or empty cursors', () => {
+    expect(decodeCursor('')).toBeNull();
+    expect(decodeCursor(undefined)).toBeNull();
+    expect(decodeCursor('!!!not-valid-base64!!!')).toBeNull();
+  });
+});
+
+describe('Backend Rate Limiter', () => {
+  it('permits requests within threshold and blocks bursts with 429', () => {
+    const key = `test-rate-limit-${Date.now()}`;
+    expect(() => enforceRateLimit(key, 3, 60_000)).not.toThrow();
+    expect(() => enforceRateLimit(key, 3, 60_000)).not.toThrow();
+    expect(() => enforceRateLimit(key, 3, 60_000)).not.toThrow();
+
+    try {
+      enforceRateLimit(key, 3, 60_000);
+      expect.fail('Expected 429 HttpError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpError);
+      expect((err as HttpError).statusCode).toBe(429);
+      expect((err as HttpError).code).toBe('RATE_LIMITED');
+    }
+  });
+});
+
+describe('HTTP Response & Error Serialization', () => {
+  it('formats structured JSON responses with no-store cache headers', () => {
+    const res = jsonResponse(201, { ok: true });
+    expect(res.statusCode).toBe(201);
+    expect(res.headers?.['Cache-Control']).toBe('no-store');
+    expect(JSON.parse(res.body ?? '{}')).toEqual({ ok: true });
+  });
+
+  it('formats CSV download responses with attachment headers', () => {
+    const res = csvResponse('report.csv', 'a,b\r\n1,2');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers?.['Content-Disposition']).toContain('report.csv');
+  });
+
+  it('maps HttpError cleanly and hides unexpected internal error stack details', () => {
+    const errRes = handleError(new HttpError(403, 'Access denied', 'FORBIDDEN'));
+    expect(errRes.statusCode).toBe(403);
+    expect(JSON.parse(errRes.body ?? '{}').code).toBe('FORBIDDEN');
+
+    const genericRes = handleError(new Error('Database connection string leaked'));
+    expect(genericRes.statusCode).toBe(500);
+    expect(JSON.parse(genericRes.body ?? '{}').error).not.toContain('connection string');
+  });
+});
+
+describe('2,000+ Student Bulk Attendance Idempotency & Batch Sizing', () => {
+  it('generates unique deterministic IDs across 2,500 simulated students with zero collisions', () => {
+    const students = Array.from(
+      { length: 2500 },
+      (_, idx) => `23MID${String(idx + 1).padStart(4, '0')}`
+    );
+    const ids = students.map((regNo) => buildAttendanceDocId('evt_2026_001', regNo));
+    expect(new Set(ids).size).toBe(2500);
+
+    // Verify 200-student chunks keep 2 writes/student (400 writes + 2 metadata = 402) safely < 500
+    const batches = chunkArray(students, 200);
+    expect(batches.length).toBe(13);
+    expect(batches.every((b) => b.length * 2 + 2 <= 500)).toBe(true);
+  });
+});
+
+describe('Granular Administrator Role Separation (RBAC)', () => {
+  it('enforces least-privilege permissions across all 5 admin roles', () => {
+    expect(isValidAdminRole('super_admin')).toBe(true);
+    expect(isValidAdminRole('read_only_admin')).toBe(true);
+    expect(isValidAdminRole('student')).toBe(false);
+
+    expect(hasAdminPermission('super_admin', 'manage_settings')).toBe(true);
+    expect(hasAdminPermission('nss_admin', 'manage_events')).toBe(true);
+    expect(hasAdminPermission('nss_admin', 'manage_settings')).toBe(false);
+    expect(hasAdminPermission('faculty_coordinator', 'upload_attendance')).toBe(true);
+    expect(hasAdminPermission('faculty_coordinator', 'import_roster')).toBe(false);
+    expect(hasAdminPermission('attendance_manager', 'upload_attendance')).toBe(true);
+    expect(hasAdminPermission('attendance_manager', 'manage_events')).toBe(false);
+    expect(hasAdminPermission('read_only_admin', 'view_dashboard')).toBe(true);
+    expect(hasAdminPermission('read_only_admin', 'upload_attendance')).toBe(false);
+    expect(hasAdminPermission('read_only_admin', 'manage_events')).toBe(false);
+    expect(hasAdminPermission(null, 'view_dashboard')).toBe(false);
+  });
+});

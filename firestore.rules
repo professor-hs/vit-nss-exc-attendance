@@ -1,0 +1,156 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // Helper Functions
+    // -------------------------------------------------------------------------
+    function isAuthenticated() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isVitStudentEmail() {
+      return isAuthenticated()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower().matches('.*@vitstudent\\.ac\\.in$');
+    }
+
+    // Server-controlled admin privileges ONLY via Firebase custom claims.
+    // Never trust user-editable Firestore document fields for admin role checks.
+    function isAdmin() {
+      return isAuthenticated()
+        && (
+          request.auth.token.admin == true
+          || request.auth.token.role == 'admin'
+        );
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isVerifiedStudent() {
+      return isVitStudentEmail()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc().isVerified == true
+        && userDoc().registrationNumber is string
+        && userDoc().registrationNumber.size() > 0;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: users
+    // Document ID: Firebase UID
+    // -------------------------------------------------------------------------
+    match /users/{uid} {
+      allow read: if isAdmin() || (isAuthenticated() && request.auth.uid == uid);
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: studentRoster
+    // Document ID: Uppercase Registration Number
+    // Strictly confidential; students can never read or modify roster records.
+    // -------------------------------------------------------------------------
+    match /studentRoster/{registrationNumber} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: semesters
+    // Document ID: semesterId (e.g., fall_2026_27)
+    // Readable by authenticated VIT students and admins; writes via server only.
+    // -------------------------------------------------------------------------
+    match /semesters/{semesterId} {
+      allow read: if isAdmin() || isVitStudentEmail();
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: events
+    // Document ID: Auto-generated eventId
+    // Students can only read Published or Completed events.
+    // -------------------------------------------------------------------------
+    match /events/{eventId} {
+      allow read: if isAdmin()
+        || (isVitStudentEmail() && resource.data.status in ['Published', 'Completed']);
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: attendance
+    // Document ID: {eventId}_{registrationNumber}
+    // Verified students can ONLY read their own attendance records.
+    // -------------------------------------------------------------------------
+    match /attendance/{attendanceId} {
+      allow read: if isAdmin()
+        || (
+          isVerifiedStudent()
+          && resource.data.registrationNumber == userDoc().registrationNumber
+        );
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: studentSummaries
+    // Document ID: {semesterId}_{registrationNumber}
+    // Pre-aggregated per-student, per-semester summaries for O(1) dashboard reads.
+    // Students can ONLY read their own summary documents.
+    // -------------------------------------------------------------------------
+    match /studentSummaries/{summaryId} {
+      allow read: if isAdmin()
+        || (
+          isVerifiedStudent()
+          && resource.data.registrationNumber == userDoc().registrationNumber
+        );
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: attendanceUploads & batch subcollections
+    // Readable by admins only (supports targeted real-time listener on single upload doc).
+    // -------------------------------------------------------------------------
+    match /attendanceUploads/{uploadId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+
+      match /batches/{batchId} {
+        allow read: if isAdmin();
+        allow create, update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: dashboardStats
+    // Cached per-semester aggregate metrics for fast Admin Dashboard loading.
+    // -------------------------------------------------------------------------
+    match /dashboardStats/{statId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: auditLogs
+    // Append-only via Firebase Admin SDK; readable only by admins.
+    // -------------------------------------------------------------------------
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: settings
+    // Non-sensitive attendance policy configuration.
+    // -------------------------------------------------------------------------
+    match /settings/{docId} {
+      allow read: if isAdmin() || isVitStudentEmail();
+      allow create, update, delete: if false;
+    }
+
+    // Deny all other collections by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

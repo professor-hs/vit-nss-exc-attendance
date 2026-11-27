@@ -1,0 +1,133 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["shared/**"]
+
+[dev]
+  command = "npm run dev"
+  targetPort = 5173
+  port = 8888
+  autoLaunch = false
+
+# Institutional security headers
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+# Long-term CDN caching for immutable Vite-hashed static assets
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Student REST API routes
+[[redirects]]
+  from = "/api/student/profile"
+  to = "/.netlify/functions/auth-session"
+  status = 200
+
+[[redirects]]
+  from = "/api/student/verify-registration"
+  to = "/.netlify/functions/verify-student"
+  status = 200
+
+[[redirects]]
+  from = "/api/student/summary"
+  to = "/.netlify/functions/get-student-summary"
+  status = 200
+
+[[redirects]]
+  from = "/api/student/attendance"
+  to = "/.netlify/functions/get-student-attendance"
+  status = 200
+
+[[redirects]]
+  from = "/api/student/events"
+  to = "/.netlify/functions/list-events"
+  status = 200
+
+# Admin REST API routes
+[[redirects]]
+  from = "/api/admin/dashboard"
+  to = "/.netlify/functions/get-admin-dashboard"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/events"
+  to = "/.netlify/functions/list-events"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/create-event"
+  to = "/.netlify/functions/create-event"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/update-event"
+  to = "/.netlify/functions/update-event"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/archive-event"
+  to = "/.netlify/functions/archive-event"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/attendance/manual"
+  to = "/.netlify/functions/upload-attendance"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/attendance/upload"
+  to = "/.netlify/functions/upload-attendance"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/attendance/uploads/:id"
+  to = "/.netlify/functions/get-upload-status?uploadId=:id"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/students"
+  to = "/.netlify/functions/get-student-records"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/students/import"
+  to = "/.netlify/functions/import-student-roster"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/semesters"
+  to = "/.netlify/functions/manage-semesters"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/reports"
+  to = "/.netlify/functions/export-attendance"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/audit-logs"
+  to = "/.netlify/functions/admin-settings"
+  status = 200
+
+# Direct Netlify Functions passthrough
+[[redirects]]
+  from = "/.netlify/functions/*"
+  to = "/.netlify/functions/:splat"
+  status = 200
+
+# SPA fallback for React Router
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

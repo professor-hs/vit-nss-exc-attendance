@@ -1,0 +1,762 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { doc, onSnapshot } from 'firebase/firestore';
+import Papa from 'papaparse';
+import type {
+  AttendanceUploadLog,
+  AttendanceUploadPreview,
+  NssEvent,
+} from '@shared/types';
+import { parseManualRegistrationNumbers } from '@shared/validation';
+import { AlertBanner } from '@/components/common/AlertBanner';
+import {
+  IconCheck,
+  IconDownload,
+  IconRefresh,
+  IconSpinner,
+  IconUpload,
+} from '@/components/common/Icons';
+import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { EventStatusBadge } from '@/components/common/StatusBadge';
+import { AdminLayout } from '@/components/layout/AdminLayout';
+import { api } from '@/lib/api';
+import { firestoreDb } from '@/lib/firebase';
+import {
+  downloadTextFile,
+  formatCreditHours,
+  formatDateTime,
+  formatEventDate,
+} from '@/lib/format';
+
+export function UploadAttendancePage() {
+  const [searchParams] = useSearchParams();
+
+  const [events, setEvents] = useState<NssEvent[]>([]);
+  const [recentUploads, setRecentUploads] = useState<AttendanceUploadLog[]>([]);
+  const [loadingEvents, setLoadingEvents] = useState(true);
+  const [selectedEventId, setSelectedEventId] = useState('');
+
+  const [method, setMethod] = useState<'csv' | 'manual'>('csv');
+  const [manualText, setManualText] = useState('');
+  const [csvFileName, setCsvFileName] = useState('');
+  const [csvRegNos, setCsvRegNos] = useState<string[]>([]);
+
+  const [preview, setPreview] = useState<AttendanceUploadPreview | null>(null);
+  const [activeJob, setActiveJob] = useState<AttendanceUploadLog | null>(null);
+  const [processingBatchIndex, setProcessingBatchIndex] = useState<number | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [runningJob, setRunningJob] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadInitialData = useCallback(async () => {
+    setLoadingEvents(true);
+    try {
+      const [eventsRes, uploadsRes] = await Promise.all([
+        api.listEvents(),
+        api.getUploadStatus(),
+      ]);
+      const activeEvents = eventsRes.events.filter((e) => e.status !== 'Archived');
+      setEvents(activeEvents);
+      setRecentUploads(uploadsRes.uploads ?? []);
+
+      const queryEventId = searchParams.get('eventId');
+      if (queryEventId && activeEvents.some((e) => e.eventId === queryEventId)) {
+        setSelectedEventId(queryEventId);
+      } else if (activeEvents.length > 0 && !selectedEventId) {
+        setSelectedEventId(activeEvents[0].eventId);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load events.');
+    } finally {
+      setLoadingEvents(false);
+    }
+  }, [searchParams, selectedEventId]);
+
+  useEffect(() => {
+    void loadInitialData();
+  }, [loadInitialData]);
+
+  // Targeted real-time listener ONLY on the active upload job document
+  useEffect(() => {
+    if (!activeJob?.uploadId || !firestoreDb) return;
+    const isTerminal =
+      activeJob.uploadStatus === 'completed' ||
+      activeJob.uploadStatus === 'completed_with_errors' ||
+      activeJob.uploadStatus === 'failed';
+    if (isTerminal) return;
+
+    const unsubscribe = onSnapshot(
+      doc(firestoreDb, 'attendanceUploads', activeJob.uploadId),
+      (snap) => {
+        if (snap.exists()) {
+          setActiveJob({
+            ...(snap.data() as AttendanceUploadLog),
+            uploadId: snap.id,
+          });
+        }
+      },
+      () => undefined
+    );
+
+    return () => unsubscribe();
+  }, [activeJob?.uploadId, activeJob?.uploadStatus]);
+
+  const selectedEvent = events.find((e) => e.eventId === selectedEventId) ?? null;
+
+  const getCurrentRegistrationNumbers = (): string[] =>
+    method === 'manual' ? parseManualRegistrationNumbers(manualText) : csvRegNos;
+
+  const handleCsvFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    setPreview(null);
+    setActiveJob(null);
+    setError(null);
+
+    if (!file) {
+      setCsvFileName('');
+      setCsvRegNos([]);
+      return;
+    }
+
+    if (!file.name.toLowerCase().endsWith('.csv')) {
+      setError('Please upload a valid .csv file containing a registration_number column.');
+      return;
+    }
+
+    setCsvFileName(file.name);
+
+    Papa.parse<Record<string, string>>(file, {
+      header: true,
+      skipEmptyLines: true,
+      transformHeader: (header) => header.trim().toLowerCase().replace(/^\uFEFF/, ''),
+      complete: (results) => {
+        const fields = results.meta.fields ?? [];
+        const regColumn = fields.find(
+          (f) =>
+            f === 'registration_number' ||
+            f === 'reg_no' ||
+            f === 'regno' ||
+            f === 'registration number'
+        );
+
+        if (!regColumn) {
+          setError('CSV file must include a header column named "registration_number".');
+          setCsvRegNos([]);
+          return;
+        }
+
+        const extracted = results.data
+          .map((row) => String(row[regColumn] ?? '').trim())
+          .filter((val) => val.length > 0);
+
+        if (extracted.length === 0) {
+          setError('No registration numbers were found in the uploaded CSV file.');
+          setCsvRegNos([]);
+          return;
+        }
+
+        setCsvRegNos(extracted);
+      },
+      error: (parseErr) => {
+        setError(`Failed to parse CSV file: ${parseErr.message}`);
+        setCsvRegNos([]);
+      },
+    });
+  };
+
+  const handlePreview = async () => {
+    setError(null);
+    setActiveJob(null);
+
+    if (!selectedEventId) {
+      setError('Please select an NSS event first.');
+      return;
+    }
+
+    const list = getCurrentRegistrationNumbers();
+    if (list.length === 0) {
+      setError(
+        method === 'manual'
+          ? 'Please enter at least one student registration number.'
+          : 'Please upload a CSV file containing student registration numbers.'
+      );
+      return;
+    }
+
+    setPreviewing(true);
+    try {
+      const result = await api.previewAttendanceUpload({
+        eventId: selectedEventId,
+        registrationNumbers: list,
+        source: method,
+      });
+      setPreview(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to validate attendance list.');
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const handleConfirmUpload = async () => {
+    if (!preview || !selectedEventId) return;
+
+    const list = getCurrentRegistrationNumbers();
+    setRunningJob(true);
+    setError(null);
+
+    try {
+      const initRes = await api.initAttendanceUploadJob({
+        eventId: selectedEventId,
+        registrationNumbers: list,
+        source: method,
+      });
+
+      let latestJob = initRes.uploadJob;
+      setActiveJob(latestJob);
+      setPreview(null);
+
+      for (let batchIndex = 0; batchIndex < latestJob.totalBatches; batchIndex += 1) {
+        setProcessingBatchIndex(batchIndex);
+        try {
+          const stepRes = await api.processAttendanceBatch({
+            uploadId: latestJob.uploadId,
+            batchIndex,
+          });
+          latestJob = stepRes.uploadJob;
+          setActiveJob(latestJob);
+        } catch (batchErr) {
+          console.error(`[BulkUpload] Batch #${batchIndex} failed:`, batchErr);
+        }
+      }
+
+      setProcessingBatchIndex(null);
+      setManualText('');
+      setCsvFileName('');
+      setCsvRegNos([]);
+      await loadInitialData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to execute bulk attendance upload.');
+    } finally {
+      setRunningJob(false);
+      setProcessingBatchIndex(null);
+    }
+  };
+
+  const handleRetryFailedBatches = async (uploadId: string) => {
+    setRetrying(true);
+    setError(null);
+    try {
+      const res = await api.retryFailedAttendanceBatches(uploadId);
+      setActiveJob(res.uploadJob);
+      await loadInitialData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to retry failed batches.');
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const sample = '\uFEFFregistration_number\r\n23MID0001\r\n23MID0002\r\n23MID0003\r\n';
+    downloadTextFile(sample, 'nss-attendance-template.csv');
+  };
+
+  const progressPercent =
+    activeJob && activeJob.totalBatches > 0
+      ? Math.round((activeJob.completedBatches / activeJob.totalBatches) * 100)
+      : activeJob?.uploadStatus === 'completed'
+        ? 100
+        : 0;
+
+  return (
+    <AdminLayout>
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">
+            Attendance Management
+          </h1>
+          <p className="mt-1 text-sm text-subtle">
+            Record manual attendance or upload CSV files for 2,000+ students in idempotent,
+            retryable atomic batches below Firestore&rsquo;s 500-write limit.
+          </p>
+        </div>
+
+        {error && <AlertBanner variant="error" message={error} onDismiss={() => setError(null)} />}
+
+        {/* Live Bulk Upload Progress & Final Summary */}
+        {activeJob && (
+          <div className="card-padded space-y-4 border-sage-border bg-sage-soft">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-base font-semibold text-ink">
+                  {activeJob.uploadStatus === 'completed'
+                    ? 'Attendance uploaded successfully.'
+                    : activeJob.uploadStatus === 'completed_with_errors'
+                      ? 'Upload partially completed — failed batches can be retried safely.'
+                      : activeJob.uploadStatus === 'failed'
+                        ? 'Upload failed — retry safe batches below.'
+                        : `Processing batch ${(processingBatchIndex ?? activeJob.completedBatches) + 1} of ${activeJob.totalBatches}…`}
+                </h2>
+                <p className="mt-0.5 text-xs text-muted">
+                  Event: <strong>{activeJob.eventName}</strong> · Job{' '}
+                  <span className="font-mono">{activeJob.uploadId}</span> ·{' '}
+                  {activeJob.completedBatches}/{activeJob.totalBatches} batches complete
+                </p>
+              </div>
+
+              {(activeJob.failedBatches?.length ?? 0) > 0 && !runningJob && (
+                <button
+                  type="button"
+                  onClick={() => void handleRetryFailedBatches(activeJob.uploadId)}
+                  disabled={retrying}
+                  className="btn-primary text-xs"
+                >
+                  <IconRefresh className="h-3.5 w-3.5" />
+                  {retrying
+                    ? 'Retrying…'
+                    : `Retry ${activeJob.failedBatches.length} Failed Batch(es)`}
+                </button>
+              )}
+            </div>
+
+            <div>
+              <div className="mb-1 flex justify-between text-xs text-muted">
+                <span>Batch Progress</span>
+                <span className="font-medium text-ink">{progressPercent}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-line">
+                <div
+                  className="h-full rounded-full bg-forest transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              {[
+                { label: 'Submitted', val: activeJob.totalSubmitted, tone: 'text-ink' },
+                { label: 'Uploaded', val: activeJob.totalAccepted, tone: 'text-forest' },
+                { label: 'Existing', val: activeJob.alreadyExistingCount, tone: 'text-muted' },
+                {
+                  label: 'Invalid / Unknown',
+                  val: activeJob.invalidCount + activeJob.notInRosterCount,
+                  tone: 'text-danger',
+                },
+                { label: 'Duplicates', val: activeJob.duplicateCount, tone: 'text-warning' },
+                { label: 'Failed', val: activeJob.failedCount, tone: 'text-danger' },
+              ].map((m) => (
+                <div key={m.label} className="rounded-lg border border-line bg-surface p-3">
+                  <p className="text-[11px] font-medium text-subtle">{m.label}</p>
+                  <p className={`mt-1 text-lg font-semibold ${m.tone}`}>
+                    {m.val.toLocaleString()}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {loadingEvents ? (
+          <LoadingScreen fullPage={false} message="Loading NSS events…" />
+        ) : events.length === 0 ? (
+          <AlertBanner
+            variant="warning"
+            title="No Active Events"
+            message="Create and publish an event under Events Management before recording attendance."
+          />
+        ) : (
+          <>
+            {/* Event Selector */}
+            <div className="card-padded space-y-4">
+              <div>
+                <label htmlFor="eventSelector" className="label-text">
+                  1. Select NSS Event
+                </label>
+                <select
+                  id="eventSelector"
+                  value={selectedEventId}
+                  onChange={(e) => {
+                    setSelectedEventId(e.target.value);
+                    setPreview(null);
+                  }}
+                  disabled={runningJob}
+                  className="input-field max-w-xl font-medium"
+                >
+                  {events.map((evt) => (
+                    <option key={evt.eventId} value={evt.eventId}>
+                      {evt.eventName} — {formatEventDate(evt.eventDate)} ({evt.creditHours} EXC hrs)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedEvent && (
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-line bg-canvas p-4 text-sm sm:grid-cols-4">
+                  <div>
+                    <p className="text-xs text-subtle">Event Name</p>
+                    <p className="mt-0.5 font-medium text-ink">{selectedEvent.eventName}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-subtle">Date &amp; Semester</p>
+                    <p className="mt-0.5 font-medium text-ink">
+                      {formatEventDate(selectedEvent.eventDate)}
+                    </p>
+                    <p className="text-xs text-subtle">{selectedEvent.semester}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-subtle">EXC Credit Hours</p>
+                    <p className="mt-0.5 font-semibold text-forest">
+                      {formatCreditHours(selectedEvent.creditHours)} hrs
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-start sm:items-end">
+                    <p className="text-xs text-subtle">Status</p>
+                    <div className="mt-1 flex items-center gap-2">
+                      <EventStatusBadge status={selectedEvent.status} />
+                      <span className="text-xs text-muted">
+                        {(selectedEvent.attendanceCount ?? 0).toLocaleString()} marked
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Method Selector & Input */}
+            <div className="card-padded space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+                <div className="inline-flex rounded-lg border border-line bg-canvas p-1">
+                  <button
+                    type="button"
+                    disabled={runningJob}
+                    onClick={() => {
+                      setMethod('csv');
+                      setPreview(null);
+                    }}
+                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition-colors ${
+                      method === 'csv'
+                        ? 'bg-surface text-ink shadow-card'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    Method B: CSV Upload
+                  </button>
+                  <button
+                    type="button"
+                    disabled={runningJob}
+                    onClick={() => {
+                      setMethod('manual');
+                      setPreview(null);
+                    }}
+                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition-colors ${
+                      method === 'manual'
+                        ? 'bg-surface text-ink shadow-card'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    Method A: Manual Entry
+                  </button>
+                </div>
+
+                {method === 'csv' && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadSampleCsv}
+                    className="btn-secondary px-3 py-1.5 text-xs"
+                  >
+                    <IconDownload className="h-3.5 w-3.5" />
+                    Download CSV Template
+                  </button>
+                )}
+              </div>
+
+              {method === 'manual' ? (
+                <div>
+                  <label htmlFor="manualRegInput" className="label-text">
+                    Student Registration Numbers
+                  </label>
+                  <p className="mb-2 text-xs text-subtle">
+                    Enter one registration number per line, comma-separated, or pasted from Excel.
+                    Student roster names and emails will be shown for confirmation before saving.
+                  </p>
+                  <textarea
+                    id="manualRegInput"
+                    rows={7}
+                    disabled={runningJob}
+                    value={manualText}
+                    onChange={(e) => {
+                      setManualText(e.target.value);
+                      setPreview(null);
+                    }}
+                    placeholder={'23MID0001\n23MID0002\n23MID0003'}
+                    className="input-field font-mono text-sm uppercase"
+                  />
+                  <p className="mt-1.5 text-xs text-subtle">
+                    Detected entries:{' '}
+                    <strong className="text-ink">
+                      {parseManualRegistrationNumbers(manualText).length.toLocaleString()}
+                    </strong>
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <label
+                    htmlFor="csvUploadInput"
+                    className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line bg-canvas px-6 py-10 text-center transition-colors hover:border-forest hover:bg-sage-soft"
+                  >
+                    <IconUpload className="h-6 w-6 text-forest" />
+                    <p className="mt-3 text-sm font-medium text-ink">
+                      {csvFileName || 'Select attendance CSV file'}
+                    </p>
+                    <p className="mt-1 text-xs text-subtle">
+                      Requires column <code className="font-mono text-ink">registration_number</code>{' '}
+                      (supports 2,000–15,000 rows)
+                    </p>
+                    <input
+                      id="csvUploadInput"
+                      type="file"
+                      accept=".csv,text/csv"
+                      disabled={runningJob}
+                      onChange={handleCsvFileChange}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  {csvRegNos.length > 0 && (
+                    <p className="text-xs font-medium text-forest">
+                      Parsed {csvRegNos.length.toLocaleString()} registration numbers from{' '}
+                      {csvFileName}.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handlePreview()}
+                  disabled={previewing || runningJob}
+                  className="btn-primary"
+                >
+                  {previewing ? (
+                    <>
+                      <IconSpinner className="h-4 w-4" />
+                      Validating against Roster…
+                    </>
+                  ) : (
+                    <span>Validate &amp; Preview</span>
+                  )}
+                </button>
+                {preview && (
+                  <button
+                    type="button"
+                    onClick={() => setPreview(null)}
+                    className="btn-secondary"
+                    disabled={runningJob}
+                  >
+                    Clear Preview
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Preview & Confirmation */}
+            {preview && (
+              <div className="card-padded space-y-5">
+                <div className="border-b border-line pb-4">
+                  <h2 className="text-base font-semibold text-ink">Upload Validation Preview</h2>
+                  <p className="mt-0.5 text-xs text-subtle">
+                    Will write across <strong>{preview.estimatedBatches}</strong> safe atomic
+                    batch(es) of up to {preview.batchSize} students each.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  {[
+                    { label: 'Submitted', val: preview.totalSubmitted, tone: 'text-ink' },
+                    { label: 'Valid', val: preview.validCount, tone: 'text-forest' },
+                    { label: 'Duplicates', val: preview.duplicateCount, tone: 'text-warning' },
+                    { label: 'Invalid', val: preview.invalidCount, tone: 'text-danger' },
+                    { label: 'Unknown', val: preview.notInRosterCount, tone: 'text-danger' },
+                    { label: 'Existing', val: preview.alreadyMarkedCount, tone: 'text-muted' },
+                  ].map((s) => (
+                    <div key={s.label} className="rounded-lg border border-line bg-canvas p-3">
+                      <p className="text-[11px] text-subtle">{s.label}</p>
+                      <p className={`mt-1 text-xl font-semibold ${s.tone}`}>
+                        {s.val.toLocaleString()}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Valid Student Confirmation List (especially helpful for Manual Entry) */}
+                {preview.validStudentPreview && preview.validStudentPreview.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-ink">
+                      Verified Students Ready to Mark ({preview.validCount.toLocaleString()}
+                      {preview.validCount > preview.validStudentPreview.length
+                        ? `, showing first ${preview.validStudentPreview.length}`
+                        : ''}
+                      )
+                    </p>
+                    <div className="max-h-52 overflow-y-auto rounded-lg border border-line">
+                      <table className="min-w-full divide-y divide-line text-xs">
+                        <thead className="sticky top-0 bg-canvas text-left font-medium text-subtle">
+                          <tr>
+                            <th className="px-4 py-2">Reg No</th>
+                            <th className="px-4 py-2">Student Name</th>
+                            <th className="px-4 py-2">VIT Email</th>
+                            <th className="px-4 py-2">Department</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-line bg-surface">
+                          {preview.validStudentPreview.map((stu) => (
+                            <tr key={stu.registrationNumber}>
+                              <td className="px-4 py-2 font-mono font-medium text-ink">
+                                {stu.registrationNumber}
+                              </td>
+                              <td className="px-4 py-2 text-ink">{stu.studentName || '—'}</td>
+                              <td className="px-4 py-2 text-muted">{stu.email}</td>
+                              <td className="px-4 py-2 text-subtle">{stu.department || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Rejected / Skipped Table */}
+                {preview.rejected.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-danger">
+                      Rejected / Skipped Entries ({preview.rejected.length}
+                      {preview.rejectedTruncated ? '+ shown' : ''})
+                    </p>
+                    <div className="max-h-56 overflow-y-auto rounded-lg border border-line">
+                      <table className="min-w-full divide-y divide-line text-xs">
+                        <thead className="sticky top-0 bg-canvas text-left font-medium text-subtle">
+                          <tr>
+                            <th className="px-4 py-2">Registration Number</th>
+                            <th className="px-4 py-2">Category</th>
+                            <th className="px-4 py-2">Reason</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-line bg-surface">
+                          {preview.rejected.map((item, idx) => (
+                            <tr key={`${item.registrationNumber}-${idx}`}>
+                              <td className="px-4 py-2 font-mono font-medium text-ink">
+                                {item.registrationNumber}
+                              </td>
+                              <td className="px-4 py-2 text-danger">
+                                {item.reason.replace(/_/g, ' ')}
+                              </td>
+                              <td className="px-4 py-2 text-muted">{item.message}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setPreview(null)}
+                    className="btn-secondary"
+                    disabled={runningJob}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmUpload()}
+                    disabled={runningJob || preview.validCount === 0}
+                    className="btn-primary"
+                  >
+                    {runningJob ? (
+                      <>
+                        <IconSpinner className="h-4 w-4" />
+                        Processing…
+                      </>
+                    ) : (
+                      <>
+                        <IconCheck className="h-4 w-4" />
+                        Confirm &amp; Upload ({preview.validCount.toLocaleString()})
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Recent Jobs Table */}
+            {recentUploads.length > 0 && (
+              <div className="card overflow-hidden">
+                <div className="border-b border-line px-6 py-4">
+                  <h2 className="text-sm font-semibold text-ink">Upload History</h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-line text-xs">
+                    <thead className="bg-canvas text-left font-medium text-subtle">
+                      <tr>
+                        <th className="px-5 py-3">Event</th>
+                        <th className="px-5 py-3">Timestamp</th>
+                        <th className="px-5 py-3 text-right">Submitted</th>
+                        <th className="px-5 py-3 text-right">Uploaded</th>
+                        <th className="px-5 py-3 text-right">Batches</th>
+                        <th className="px-5 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line bg-surface">
+                      {recentUploads.map((job) => (
+                        <tr key={job.uploadId} className="hover:bg-canvas/60">
+                          <td className="px-5 py-3 font-medium text-ink">
+                            {job.eventName || job.eventId}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 text-subtle">
+                            {formatDateTime(job.timestamp)}
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono">
+                            {job.totalSubmitted.toLocaleString()}
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono font-semibold text-forest">
+                            {job.totalAccepted.toLocaleString()}
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono">
+                            {job.completedBatches}/{job.totalBatches}
+                          </td>
+                          <td className="px-5 py-3">
+                            <span className="rounded-md border border-line bg-canvas px-2 py-0.5 font-medium text-ink">
+                              {job.uploadStatus.replace(/_/g, ' ')}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3 text-right">
+                            {(job.failedBatches?.length ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                disabled={retrying}
+                                onClick={() => void handleRetryFailedBatches(job.uploadId)}
+                                className="rounded border border-warning-border bg-warning-bg px-2 py-1 text-[11px] font-medium text-warning"
+                              >
+                                Retry Failed
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </AdminLayout>
+  );
+}

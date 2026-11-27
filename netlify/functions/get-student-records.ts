@@ -1,0 +1,204 @@
+import type { Handler } from '@netlify/functions';
+import type {
+  AdminStudentRecord,
+  PaginatedResponse,
+  StudentRosterEntry,
+  StudentSummaryDoc,
+} from '../../shared/types';
+import {
+  buildStudentSummaryDocId,
+  normalizeRegistrationNumber,
+} from '../../shared/validation';
+import { authenticateRequest } from './lib/authMiddleware';
+import { decodeCursor, encodeCursor } from './lib/cursor';
+import { getAdminDb } from './lib/firebaseAdmin';
+import { handleError, jsonResponse, requireMethod } from './lib/http';
+import { getAttendancePolicy } from './lib/policy';
+import { getSemesterById } from './lib/semesters';
+import { fetchDocsInChunks } from './lib/summaries';
+
+/**
+ * Scalable, cursor-paginated Admin Student Records endpoint.
+ * Handles 2,000–10,000+ students without loading all attendance histories:
+ * - Page sizes of 25–50 records using indexed Firestore queries & opaque cursors.
+ * - Uses Firestore `.count()` for accurate totals in O(1) read cost.
+ * - Supports prefix search by registration number, email search, and attendance % filters.
+ */
+export const handler: Handler = async (event) => {
+  try {
+    requireMethod(event, ['GET']);
+    await authenticateRequest(event, {
+      requireAdmin: true,
+      requiredPermission: 'view_students',
+    });
+
+    const policy = await getAttendancePolicy();
+    const semesterId =
+      event.queryStringParameters?.semesterId?.trim().toLowerCase() ||
+      policy.activeSemesterId;
+    const search = (event.queryStringParameters?.search ?? '').trim();
+    const pctFilter = (event.queryStringParameters?.pctFilter ?? 'ALL').trim();
+    const pageSize = Math.min(
+      50,
+      Math.max(10, Number(event.queryStringParameters?.pageSize ?? '25') || 25)
+    );
+    const cursorValues = decodeCursor(event.queryStringParameters?.cursor);
+
+    const db = getAdminDb();
+    const semesterDoc = await getSemesterById(semesterId);
+    const eligibleEventCount = semesterDoc?.eligibleEventCount ?? 0;
+
+    // Path A: When filtering by attendance percentage bucket, query indexed `studentSummaries`
+    if (pctFilter !== 'ALL' && !search) {
+      let baseQuery = db
+        .collection('studentSummaries')
+        .where('semesterId', '==', semesterId);
+
+      if (pctFilter === '75+') {
+        baseQuery = baseQuery.where('attendancePercentage', '>=', 75);
+      } else if (pctFilter === '50-74') {
+        baseQuery = baseQuery
+          .where('attendancePercentage', '>=', 50)
+          .where('attendancePercentage', '<', 75);
+      } else if (pctFilter === '<50') {
+        baseQuery = baseQuery.where('attendancePercentage', '<', 50);
+      } else if (pctFilter === '0') {
+        baseQuery = baseQuery.where('attendancePercentage', '==', 0);
+      }
+
+      const countSnap = await baseQuery.count().get();
+      let orderedQuery = baseQuery
+        .orderBy('attendancePercentage', 'desc')
+        .orderBy('registrationNumber', 'asc');
+
+      if (cursorValues && cursorValues.length === 2) {
+        orderedQuery = orderedQuery.startAfter(cursorValues[0], cursorValues[1]);
+      }
+
+      const snap = await orderedQuery.limit(pageSize + 1).get();
+      const hasMore = snap.docs.length > pageSize;
+      const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+
+      const items: AdminStudentRecord[] = pageDocs.map((doc) => {
+        const s = doc.data() as StudentSummaryDoc;
+        return {
+          registrationNumber: s.registrationNumber,
+          studentName: s.studentName || '',
+          email: s.email,
+          department: s.department || '',
+          academicYear: s.academicYear || '',
+          semesterId: s.semesterId,
+          isActive: s.isActive !== false,
+          isVerified: Boolean(s.isVerified),
+          linkedUid: s.linkedUid ?? null,
+          eventsAttended: s.eventsAttended ?? 0,
+          totalCreditHours: s.totalCreditHours ?? 0,
+          attendancePercentage: s.attendancePercentage ?? 0,
+          eligibleEventsCount: eligibleEventCount,
+          lastUpdated: s.lastUpdated,
+        };
+      });
+
+      const lastItem = items[items.length - 1];
+      const nextCursor =
+        hasMore && lastItem
+          ? encodeCursor([lastItem.attendancePercentage, lastItem.registrationNumber])
+          : null;
+
+      const response: PaginatedResponse<AdminStudentRecord> = {
+        items,
+        totalCount: countSnap.data().count,
+        pageSize,
+        nextCursor,
+        hasMore,
+      };
+      return jsonResponse(200, response);
+    }
+
+    // Path B: Default & Search — cursor-paginated over `studentRoster` joined with O(pageSize)
+    // `studentSummaries` batch lookup (only 25–50 docs fetched per page!)
+    const isEmailSearch = search.includes('@');
+    let rosterQuery: FirebaseFirestore.Query = db.collection('studentRoster');
+
+    if (search) {
+      if (isEmailSearch) {
+        const lower = search.toLowerCase();
+        rosterQuery = rosterQuery
+          .where('email', '>=', lower)
+          .where('email', '<=', `${lower}\uf8ff`)
+          .orderBy('email', 'asc');
+      } else {
+        const upper = normalizeRegistrationNumber(search);
+        rosterQuery = rosterQuery
+          .where('registrationNumber', '>=', upper)
+          .where('registrationNumber', '<=', `${upper}\uf8ff`)
+          .orderBy('registrationNumber', 'asc');
+      }
+    } else {
+      rosterQuery = rosterQuery.orderBy('registrationNumber', 'asc');
+    }
+
+    const countSnap = await rosterQuery.count().get();
+    if (cursorValues && cursorValues.length === 1) {
+      rosterQuery = rosterQuery.startAfter(cursorValues[0]);
+    }
+
+    const rosterSnap = await rosterQuery.limit(pageSize + 1).get();
+    const hasMore = rosterSnap.docs.length > pageSize;
+    const pageDocs = hasMore ? rosterSnap.docs.slice(0, pageSize) : rosterSnap.docs;
+
+    const rosterEntries: StudentRosterEntry[] = pageDocs.map((doc) => ({
+      ...(doc.data() as StudentRosterEntry),
+      registrationNumber: doc.id,
+    }));
+
+    // Batch-fetch ONLY this page's 25–50 summary docs (zero full-collection scans)
+    const summaryIds = rosterEntries.map((r) =>
+      buildStudentSummaryDocId(semesterId, r.registrationNumber)
+    );
+    const summaryMap = await fetchDocsInChunks<StudentSummaryDoc>(
+      'studentSummaries',
+      summaryIds
+    );
+
+    const items: AdminStudentRecord[] = rosterEntries.map((entry) => {
+      const summaryId = buildStudentSummaryDocId(semesterId, entry.registrationNumber);
+      const summary = summaryMap.get(summaryId);
+
+      return {
+        registrationNumber: entry.registrationNumber,
+        studentName: entry.studentName || summary?.studentName || '',
+        email: entry.email,
+        department: entry.department || summary?.department || '',
+        academicYear: entry.academicYear || summary?.academicYear || '',
+        semesterId,
+        isActive: entry.isActive !== false,
+        isVerified: Boolean(entry.linkedUid),
+        linkedUid: entry.linkedUid ?? null,
+        eventsAttended: summary?.eventsAttended ?? 0,
+        totalCreditHours: summary?.totalCreditHours ?? 0,
+        attendancePercentage: summary?.attendancePercentage ?? 0,
+        eligibleEventsCount: eligibleEventCount,
+        lastUpdated: summary?.lastUpdated,
+      };
+    });
+
+    const lastEntry = rosterEntries[rosterEntries.length - 1];
+    const nextCursor =
+      hasMore && lastEntry
+        ? encodeCursor([isEmailSearch ? lastEntry.email : lastEntry.registrationNumber])
+        : null;
+
+    const response: PaginatedResponse<AdminStudentRecord> = {
+      items,
+      totalCount: countSnap.data().count,
+      pageSize,
+      nextCursor,
+      hasMore,
+    };
+
+    return jsonResponse(200, response);
+  } catch (err) {
+    return handleError(err);
+  }
+};

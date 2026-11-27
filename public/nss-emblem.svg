@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="VIT NSS Emblem">
+  <circle cx="32" cy="32" r="30" fill="#286343" />
+  <circle cx="32" cy="32" r="22" stroke="#FFFFFF" stroke-width="1.75" />
+  <circle cx="32" cy="32" r="5" fill="#FFFFFF" />
+  <g stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round">
+    <line x1="32" y1="10" x2="32" y2="23" />
+    <line x1="32" y1="41" x2="32" y2="54" />
+    <line x1="10" y1="32" x2="23" y2="32" />
+    <line x1="41" y1="32" x2="54" y2="32" />
+    <line x1="16.5" y1="16.5" x2="25.8" y2="25.8" />
+    <line x1="38.2" y1="38.2" x2="47.5" y2="47.5" />
+    <line x1="47.5" y1="16.5" x2="38.2" y2="25.8" />
+    <line x1="25.8" y1="38.2" x2="16.5" y2="47.5" />
+  </g>
+</svg>

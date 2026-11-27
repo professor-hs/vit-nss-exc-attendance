@@ -1,0 +1,388 @@
+import type {
+  AdminDashboardData,
+  AdminStudentRecord,
+  AttendancePolicyConfig,
+  AttendanceRecord,
+  AttendanceUploadLog,
+  AttendanceUploadPreview,
+  AuditLogEntry,
+  NssEvent,
+  PaginatedResponse,
+  RosterImportPreview,
+  RosterImportResult,
+  SemesterRecord,
+  SemesterStatus,
+  SessionResponse,
+  StudentAttendanceSummary,
+  StudentRosterEntry,
+  UserProfile,
+} from '@shared/types';
+import type { EventPayloadInput } from '@shared/validation';
+import { firebaseAuth } from './firebase';
+
+const API_BASE = '/.netlify/functions';
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+  public readonly details?: unknown;
+
+  constructor(status: number, message: string, code = 'API_ERROR', details?: unknown) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+async function getAuthHeader(): Promise<Record<string, string>> {
+  const user = firebaseAuth?.currentUser;
+  if (!user) {
+    throw new ApiError(401, 'You must be signed in to perform this action.', 'UNAUTHENTICATED');
+  }
+  const token = await user.getIdToken();
+  return {
+    Authorization: `Bearer ${token}`,
+  };
+}
+
+async function requestJson<T>(
+  endpoint: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    query?: Record<string, string | number | undefined>;
+  } = {}
+): Promise<T> {
+  const headers = await getAuthHeader();
+  const params = new URLSearchParams();
+  if (options.query) {
+    Object.entries(options.query).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') {
+        params.set(key, String(value));
+      }
+    });
+  }
+  const queryString = params.toString();
+  const url = `${API_BASE}/${endpoint}${queryString ? `?${queryString}` : ''}`;
+
+  const response = await fetch(url, {
+    method: options.method ?? 'GET',
+    headers: {
+      ...headers,
+      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    parsed = {};
+  }
+
+  if (!response.ok) {
+    const message =
+      typeof parsed.error === 'string'
+        ? parsed.error
+        : `Request failed with status ${response.status}.`;
+    const code = typeof parsed.code === 'string' ? parsed.code : 'API_ERROR';
+    throw new ApiError(response.status, message, code, parsed.details);
+  }
+
+  return parsed as T;
+}
+
+export const api = {
+  // Authentication & Session
+  getSession: () => requestJson<SessionResponse>('auth-session'),
+
+  verifyStudent: (registrationNumber: string) =>
+    requestJson<{ user: UserProfile; message: string }>('verify-student', {
+      method: 'POST',
+      body: { registrationNumber },
+    }),
+
+  // Semesters
+  listSemesters: () =>
+    requestJson<{ semesters: SemesterRecord[]; activeSemesterId: string }>('manage-semesters'),
+
+  saveSemester: (payload: {
+    semesterId?: string;
+    semesterName: string;
+    academicYear: string;
+    startDate: string;
+    endDate: string;
+    status: SemesterStatus;
+    setAsActive?: boolean;
+  }) =>
+    requestJson<{ semester: SemesterRecord; semesters: SemesterRecord[]; message: string }>(
+      'manage-semesters',
+      {
+        method: 'POST',
+        body: payload,
+      }
+    ),
+
+  // Student Attendance & O(1) Materialized Summary
+  getStudentSummary: (params?: { semesterId?: string; registrationNumber?: string }) =>
+    requestJson<{
+      summary: StudentAttendanceSummary;
+      policy: AttendancePolicyConfig;
+      semesters: SemesterRecord[];
+    }>('get-student-summary', { query: params }),
+
+  getStudentAttendance: (params?: {
+    semesterId?: string;
+    search?: string;
+    sort?: 'asc' | 'desc';
+    pageSize?: number;
+    cursor?: string;
+    registrationNumber?: string;
+  }) =>
+    requestJson<{
+      registrationNumber: string;
+      records: AttendanceRecord[];
+      totalRecords: number;
+      totalCreditHours: number;
+      pageSize: number;
+      nextCursor: string | null;
+      hasMore: boolean;
+    }>('get-student-attendance', { query: params }),
+
+  // Events
+  listEvents: (params?: { status?: string; semesterId?: string }) =>
+    requestJson<{ events: NssEvent[] }>('list-events', { query: params }),
+
+  createEvent: (payload: EventPayloadInput) =>
+    requestJson<{ event: NssEvent; message: string }>('create-event', {
+      method: 'POST',
+      body: payload,
+    }),
+
+  updateEvent: (eventId: string, payload: EventPayloadInput) =>
+    requestJson<{ event: NssEvent; message: string }>('update-event', {
+      method: 'POST',
+      body: { eventId, ...payload },
+    }),
+
+  archiveEvent: (eventId: string, action: 'archive' | 'restore' | 'delete' = 'archive') =>
+    requestJson<{ event?: NssEvent; deleted?: boolean; message: string }>('archive-event', {
+      method: 'POST',
+      body: { eventId, action },
+    }),
+
+  getEventAttendance: (params: { eventId: string; pageSize?: number; cursor?: string }) =>
+    requestJson<{
+      eventId: string;
+      items: Array<
+        AttendanceRecord & { studentName?: string; email?: string; department?: string }
+      >;
+      totalCount: number;
+      pageSize: number;
+      nextCursor: string | null;
+      hasMore: boolean;
+    }>('get-event-attendance', { query: params }),
+
+  // High-Volume Bulk Attendance Upload (Preview, Job Init, Batch Step, Background Worker, Retry, Status)
+  previewAttendanceUpload: (params: {
+    eventId: string;
+    registrationNumbers: string[];
+    source: 'manual' | 'csv';
+  }) =>
+    requestJson<AttendanceUploadPreview>('upload-attendance', {
+      method: 'POST',
+      body: { mode: 'preview', ...params },
+    }),
+
+  initAttendanceUploadJob: (params: {
+    eventId: string;
+    registrationNumbers: string[];
+    source: 'manual' | 'csv';
+  }) =>
+    requestJson<{
+      uploadJob: AttendanceUploadLog;
+      preview: AttendanceUploadPreview;
+      message: string;
+    }>('upload-attendance', {
+      method: 'POST',
+      body: { mode: 'init_job', ...params },
+    }),
+
+  processAttendanceBatch: (params: { uploadId: string; batchIndex: number }) =>
+    requestJson<{
+      batchOutcome: {
+        batchIndex: number;
+        status: 'completed' | 'failed';
+        acceptedCount: number;
+        alreadyMarkedCount: number;
+        failedCount: number;
+        error?: string;
+      };
+      uploadJob: AttendanceUploadLog;
+    }>('upload-attendance', {
+      method: 'POST',
+      body: { mode: 'process_batch', ...params },
+    }),
+
+  retryFailedAttendanceBatches: (uploadId: string) =>
+    requestJson<{
+      uploadJob: AttendanceUploadLog;
+      retriedCount: number;
+      message: string;
+    }>('upload-attendance', {
+      method: 'POST',
+      body: { mode: 'retry_failed', uploadId },
+    }),
+
+  getUploadStatus: (uploadId?: string) =>
+    requestJson<{
+      uploadJob?: AttendanceUploadLog;
+      uploads?: AttendanceUploadLog[];
+      failedBatchDetails?: Array<{
+        batchIndex: number;
+        count: number;
+        attempts: number;
+        lastError: string;
+      }>;
+    }>('get-upload-status', { query: uploadId ? { uploadId } : undefined }),
+
+  // Admin Dashboard (Cached & Aggregated)
+  getAdminDashboard: (params?: {
+    semesterId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    refresh?: number;
+  }) => requestJson<AdminDashboardData>('get-admin-dashboard', { query: params }),
+
+  // Cursor-Paginated Admin Student Records
+  getStudentRecords: (params?: {
+    semesterId?: string;
+    search?: string;
+    pctFilter?: string;
+    pageSize?: number;
+    cursor?: string;
+  }) => requestJson<PaginatedResponse<AdminStudentRecord>>('get-student-records', { query: params }),
+
+  // Cursor-Paginated Student Roster Management
+  listRoster: (params?: { search?: string; pageSize?: number; cursor?: string }) =>
+    requestJson<{
+      roster: StudentRosterEntry[];
+      totalCount: number;
+      pageSize: number;
+      nextCursor: string | null;
+      hasMore: boolean;
+      importHistory: AuditLogEntry[];
+    }>('import-student-roster', { query: params }),
+
+  previewRosterImport: (params: {
+    entries: Array<{
+      registrationNumber: string;
+      studentName?: string;
+      email: string;
+      department?: string;
+      academicYear?: string;
+    }>;
+    allowOverwriteLinked?: boolean;
+  }) =>
+    requestJson<RosterImportPreview>('import-student-roster', {
+      method: 'POST',
+      body: { action: 'import', ...params, dryRun: true },
+    }),
+
+  commitRosterImport: (params: {
+    entries: Array<{
+      registrationNumber: string;
+      studentName?: string;
+      email: string;
+      department?: string;
+      academicYear?: string;
+    }>;
+    allowOverwriteLinked?: boolean;
+  }) =>
+    requestJson<RosterImportResult>('import-student-roster', {
+      method: 'POST',
+      body: { action: 'import', ...params, dryRun: false },
+    }),
+
+  unlinkStudentAccount: (registrationNumber: string) =>
+    requestJson<{ unlinked: boolean; registrationNumber: string; message: string }>(
+      'import-student-roster',
+      {
+        method: 'POST',
+        body: { action: 'unlink', registrationNumber },
+      }
+    ),
+
+  // Admin Settings, Summary Reconciliation & Paginated Audit Logs
+  getAdminSettings: (params?: { pageSize?: number; cursor?: string }) =>
+    requestJson<{
+      policy: AttendancePolicyConfig;
+      semesters: SemesterRecord[];
+      auditLogs: AuditLogEntry[];
+      totalAuditLogs: number;
+      nextLogsCursor: string | null;
+      hasMoreLogs: boolean;
+      securityInfo: {
+        adminEmail: string;
+        allowlistCount: number;
+        authMode: string;
+      };
+    }>('admin-settings', { query: params }),
+
+  updateAttendancePolicy: (policy: Partial<AttendancePolicyConfig>) =>
+    requestJson<{ policy: AttendancePolicyConfig; message: string }>('admin-settings', {
+      method: 'POST',
+      body: { action: 'update_policy', ...policy },
+    }),
+
+  recalculateSemesterSummaries: (semesterId: string) =>
+    requestJson<{ eligibleEventCount: number; updatedSummaries: number; message: string }>(
+      'admin-settings',
+      {
+        method: 'POST',
+        body: { action: 'recalculate_summaries', semesterId },
+      }
+    ),
+
+  // CSV Export
+  downloadCsvExport: async (params: {
+    type: 'complete' | 'event-wise' | 'student-wise' | 'credit-summary';
+    semesterId?: string;
+    eventId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }): Promise<{ blob: Blob; filename: string }> => {
+    const headers = await getAuthHeader();
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v) query.set(k, v);
+    });
+
+    const response = await fetch(`${API_BASE}/export-attendance?${query.toString()}`, {
+      method: 'GET',
+      headers,
+    });
+
+    if (!response.ok) {
+      let errMsg = `Export failed with status ${response.status}.`;
+      try {
+        const data = (await response.json()) as { error?: string };
+        if (data.error) errMsg = data.error;
+      } catch {
+        // ignore JSON parse errors
+      }
+      throw new ApiError(response.status, errMsg, 'EXPORT_FAILED');
+    }
+
+    const disposition = response.headers.get('Content-Disposition') ?? '';
+    const filenameMatch = disposition.match(/filename="([^"]+)"/);
+    const filename =
+      filenameMatch?.[1] ?? `nss-exc-${params.type}-${new Date().toISOString().slice(0, 10)}.csv`;
+
+    const blob = await response.blob();
+    return { blob, filename };
+  },
+};

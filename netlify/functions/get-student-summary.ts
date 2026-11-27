@@ -1,0 +1,94 @@
+import type { Handler } from '@netlify/functions';
+import { computePercentageFromCounters } from '../../shared/attendancePolicy';
+import type { StudentAttendanceSummary } from '../../shared/types';
+import { normalizeRegistrationNumber } from '../../shared/validation';
+import { authenticateRequest } from './lib/authMiddleware';
+import { getAdminDb } from './lib/firebaseAdmin';
+import { handleError, HttpError, jsonResponse, requireMethod } from './lib/http';
+import { getAttendancePolicy } from './lib/policy';
+import { listSemesters } from './lib/semesters';
+import { getOrMaterializeStudentSummary } from './lib/summaries';
+
+/**
+ * Fast O(1) Student Dashboard Summary Endpoint:
+ * Reads ONLY the student's materialized `studentSummaries/{semesterId}_{regNo}` doc
+ * and `semesters/{semesterId}` doc — never downloads or scans the full attendance database.
+ */
+export const handler: Handler = async (event) => {
+  try {
+    requireMethod(event, ['GET']);
+    const authCtx = await authenticateRequest(event, {
+      requireVerifiedStudent: true,
+    });
+
+    const requestedRegNo = event.queryStringParameters?.registrationNumber?.trim();
+    const [policy, semesters] = await Promise.all([
+      getAttendancePolicy(),
+      listSemesters(),
+    ]);
+
+    const semesterId =
+      event.queryStringParameters?.semesterId?.trim().toLowerCase() ||
+      policy.activeSemesterId;
+
+    let targetRegNo: string;
+    let targetEmail: string;
+    let isVerified = true;
+    let linkedUid: string | null = authCtx.uid;
+
+    if (authCtx.isAdmin && requestedRegNo) {
+      targetRegNo = normalizeRegistrationNumber(requestedRegNo);
+      const rosterSnap = await getAdminDb().collection('studentRoster').doc(targetRegNo).get();
+      targetEmail = (rosterSnap.data()?.email as string | undefined) ?? '';
+      linkedUid = (rosterSnap.data()?.linkedUid as string | null | undefined) ?? null;
+      isVerified = Boolean(linkedUid);
+    } else {
+      if (!authCtx.userProfile.registrationNumber) {
+        throw new HttpError(
+          403,
+          'Please verify your VIT Registration Number first.',
+          'STUDENT_NOT_VERIFIED'
+        );
+      }
+      targetRegNo = authCtx.userProfile.registrationNumber;
+      targetEmail = authCtx.email;
+    }
+
+    const summaryDoc = await getOrMaterializeStudentSummary({
+      registrationNumber: targetRegNo,
+      email: targetEmail,
+      semesterId,
+      policy,
+      isVerified,
+      linkedUid,
+    });
+
+    const computed = computePercentageFromCounters({
+      eventsAttended: summaryDoc.eventsAttended,
+      eligibleEventCount: summaryDoc.eligibleEventCount,
+      totalCreditHours: summaryDoc.totalCreditHours,
+      policy,
+    });
+
+    const summary: StudentAttendanceSummary = {
+      registrationNumber: targetRegNo,
+      email: summaryDoc.email || targetEmail,
+      semesterId: summaryDoc.semesterId,
+      semester: summaryDoc.semesterName,
+      totalEventsConducted: summaryDoc.eligibleEventCount,
+      eventsAttended: summaryDoc.eventsAttended,
+      totalCreditHoursEarned: summaryDoc.totalCreditHours,
+      attendancePercentage: computed.attendancePercentage,
+      numerator: computed.numerator,
+      denominator: computed.denominator,
+      calculationMode: policy.calculationMode,
+      policyExplanation: computed.policyExplanation,
+      minimumAttendancePercent: policy.minimumAttendancePercent,
+      lastUpdated: summaryDoc.lastUpdated,
+    };
+
+    return jsonResponse(200, { summary, policy, semesters });
+  } catch (err) {
+    return handleError(err);
+  }
+};
