@@ -1,6 +1,9 @@
 import type { Handler } from '@netlify/functions';
 import type { AttendanceRecord, NssEvent } from '../../shared/types';
-import { normalizeRegistrationNumber } from '../../shared/validation';
+import {
+  isValidVitRegistrationNumber,
+  normalizeRegistrationNumber,
+} from '../../shared/validation';
 import { authenticateRequest } from './lib/authMiddleware';
 import { decodeCursor, encodeCursor } from './lib/cursor';
 import { getAdminDb } from './lib/firebaseAdmin';
@@ -8,17 +11,14 @@ import { handleError, HttpError, jsonResponse, requireMethod } from './lib/http'
 
 /**
  * Student Attendance Endpoint (Present + Absent Events):
- * - Fetches ONLY the authenticated student's Present records + the semester's Published/Completed events.
- * - Synthesizes Absent rows cleanly for every eligible Published/Completed event not marked Present,
- *   without bloating Firestore with absent documents for 2,000–10,000 students.
- * - Supports status filtering (`ALL` | `Present` | `Absent`), search, date sort, and pagination.
+ * - Allows any authenticated VIT Google user (@vitstudent.ac.in / @vit.ac.in) or Admin
+ *   to check any valid student's Present and Absent events by registration number.
+ * - Synthesizes Absent rows cleanly for every eligible Published/Completed event not marked Present.
  */
 export const handler: Handler = async (event) => {
   try {
     requireMethod(event, ['GET']);
-    const authCtx = await authenticateRequest(event, {
-      requireVerifiedStudent: true,
-    });
+    const authCtx = await authenticateRequest(event);
 
     const requestedRegNo = event.queryStringParameters?.registrationNumber?.trim();
     const semesterIdParam = event.queryStringParameters?.semesterId?.trim().toLowerCase();
@@ -36,22 +36,39 @@ export const handler: Handler = async (event) => {
         ? cursorValues[0]
         : 0;
 
-    // Strict student data isolation
-    let targetRegNo: string;
-    if (authCtx.isAdmin && requestedRegNo) {
-      targetRegNo = normalizeRegistrationNumber(requestedRegNo);
-    } else {
-      if (!authCtx.userProfile.registrationNumber) {
-        throw new HttpError(
-          403,
-          'No verified registration number is linked to your account.',
-          'STUDENT_NOT_VERIFIED'
-        );
-      }
-      targetRegNo = authCtx.userProfile.registrationNumber;
+    const targetRegNo = requestedRegNo
+      ? normalizeRegistrationNumber(requestedRegNo)
+      : authCtx.userProfile.registrationNumber
+        ? normalizeRegistrationNumber(authCtx.userProfile.registrationNumber)
+        : '';
+
+    if (!targetRegNo) {
+      throw new HttpError(
+        400,
+        'Please enter a VIT Registration Number to view attendance.',
+        'MISSING_REG_NO'
+      );
+    }
+
+    if (!isValidVitRegistrationNumber(targetRegNo)) {
+      throw new HttpError(
+        400,
+        'Invalid VIT Registration Number format. Expected format like 23MID0283 or 25BBA0017.',
+        'INVALID_FORMAT'
+      );
     }
 
     const db = getAdminDb();
+    if (!authCtx.isAdmin) {
+      const rosterSnap = await db.collection('studentRoster').doc(targetRegNo).get();
+      if (!rosterSnap.exists) {
+        throw new HttpError(
+          404,
+          'This registration number was not found in NSS EXC student database. Please contact your NSS Student coordinator.',
+          'NOT_FOUND_IN_ROSTER'
+        );
+      }
+    }
     let attQuery: FirebaseFirestore.Query = db
       .collection('attendance')
       .where('registrationNumber', '==', targetRegNo);

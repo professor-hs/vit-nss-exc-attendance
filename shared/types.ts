@@ -234,7 +234,8 @@ export interface AuditLogEntry {
     | 'SUMMARIES_RECALCULATED'
     | 'ADMIN_ACCESS_ADDED'
     | 'ADMIN_ACCESS_UPDATED'
-    | 'ADMIN_ACCESS_REMOVED';
+    | 'ADMIN_ACCESS_REMOVED'
+    | 'STUDENT_LOGINS_CLEARED';
   performedBy: string;
   performedByEmail?: string;
   eventId?: string | null;

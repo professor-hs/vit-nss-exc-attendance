@@ -374,8 +374,8 @@ export function LandingPage() {
                 },
                 {
                   step: '02',
-                  title: 'Verify Registration Number Once',
-                  desc: 'On first login, your registration number is matched on the server against the official NSS student roster and permanently linked to your account.',
+                  title: 'Enter VIT Registration Number',
+                  desc: 'Enter your registration number (or check any fellow NSS student’s registration number) against the official NSS student roster to view EXC credit hours and attendance.',
                 },
                 {
                   step: '03',
@@ -444,10 +444,10 @@ export function LandingPage() {
                   </p>
                 </div>
                 <div className="card-padded">
-                  <h3 className="text-sm font-semibold text-ink">Strict Record Privacy</h3>
+                  <h3 className="text-sm font-semibold text-ink">VIT Institutional Access</h3>
                   <p className="mt-2 text-sm leading-relaxed text-muted">
-                    Protected by server-side ID token verification and Firestore Security Rules so
-                    no student can view or alter another student&rsquo;s attendance.
+                    Protected by Google OAuth restricted to verified @vitstudent.ac.in and
+                    @vit.ac.in accounts, letting you look up NSS EXC hours by registration number.
                   </p>
                 </div>
               </div>

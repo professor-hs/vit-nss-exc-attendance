@@ -134,6 +134,14 @@ export const api = {
   getStudentSummary: (params?: { semesterId?: string; registrationNumber?: string }) =>
     requestJson<{
       summary: StudentAttendanceSummary;
+      studentProfile?: {
+        registrationNumber: string;
+        studentName?: string;
+        programme?: string;
+        department?: string;
+        academicYear?: string;
+        facultyName?: string;
+      };
       policy: AttendancePolicyConfig;
       semesters: SemesterRecord[];
     }>('get-student-summary', { query: params }),
@@ -443,6 +451,18 @@ export const api = {
     }>('admin-settings', {
       method: 'POST',
       body: { action: 'remove_access', email },
+    }),
+
+  clearAllStudentLogins: () =>
+    requestJson<{
+      deletedAuthUsers: number;
+      deletedUserDocs: number;
+      clearedRosterLinks: number;
+      clearedSummaries: number;
+      message: string;
+    }>('admin-settings', {
+      method: 'POST',
+      body: { action: 'clear_student_logins' },
     }),
 
   updateAttendancePolicy: (policy: Partial<AttendancePolicyConfig>) =>

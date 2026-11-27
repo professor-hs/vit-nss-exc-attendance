@@ -5,7 +5,10 @@ import {
   type StudentAttendanceSummary,
   type StudentRosterEntry,
 } from '../../shared/types';
-import { normalizeRegistrationNumber } from '../../shared/validation';
+import {
+  isValidVitRegistrationNumber,
+  normalizeRegistrationNumber,
+} from '../../shared/validation';
 import { authenticateRequest } from './lib/authMiddleware';
 import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, HttpError, jsonResponse, requireMethod } from './lib/http';
@@ -15,15 +18,13 @@ import { getOrMaterializeStudentSummary } from './lib/summaries';
 
 /**
  * Fast O(1) Student Dashboard Summary Endpoint:
- * Reads ONLY the student's materialized `studentSummaries/{semesterId}_{regNo}` doc
- * and `semesters/{semesterId}` doc — never downloads or scans the full attendance database.
+ * Allows any authenticated VIT Google user (@vitstudent.ac.in / @vit.ac.in) or Admin
+ * to look up any student's EXC credit hours and summary by registration number.
  */
 export const handler: Handler = async (event) => {
   try {
     requireMethod(event, ['GET']);
-    const authCtx = await authenticateRequest(event, {
-      requireVerifiedStudent: true,
-    });
+    const authCtx = await authenticateRequest(event);
 
     const requestedRegNo = event.queryStringParameters?.registrationNumber?.trim();
     const [policy, semesters] = await Promise.all([
@@ -35,30 +36,29 @@ export const handler: Handler = async (event) => {
       event.queryStringParameters?.semesterId?.trim().toLowerCase() ||
       policy.activeSemesterId;
 
-    let targetRegNo: string;
-    let targetEmail: string;
-    let isVerified = true;
-    let linkedUid: string | null = authCtx.uid;
+    const targetRegNo = requestedRegNo
+      ? normalizeRegistrationNumber(requestedRegNo)
+      : authCtx.userProfile.registrationNumber
+        ? normalizeRegistrationNumber(authCtx.userProfile.registrationNumber)
+        : '';
 
-    if (authCtx.isAdmin && requestedRegNo) {
-      targetRegNo = normalizeRegistrationNumber(requestedRegNo);
-      targetEmail = '';
-      linkedUid = null;
-      isVerified = false;
-    } else {
-      if (!authCtx.userProfile.registrationNumber) {
-        throw new HttpError(
-          403,
-          'Please verify your VIT Registration Number first.',
-          'STUDENT_NOT_VERIFIED'
-        );
-      }
-      targetRegNo = authCtx.userProfile.registrationNumber;
-      targetEmail = authCtx.email;
+    if (!targetRegNo) {
+      throw new HttpError(
+        400,
+        'Please enter a VIT Registration Number to view attendance.',
+        'MISSING_REG_NO'
+      );
     }
 
-    // Fetch single roster doc (O(1)) + semester eligible events in parallel so faculty name
-    // and total conducted credit hours are always live and exact
+    if (!isValidVitRegistrationNumber(targetRegNo)) {
+      throw new HttpError(
+        400,
+        'Invalid VIT Registration Number format. Expected format like 23MID0283 or 25BBA0017.',
+        'INVALID_FORMAT'
+      );
+    }
+
+    // Fetch single roster doc (O(1)) + semester eligible events in parallel
     const db = getAdminDb();
     const [rosterSnap, eventsSnap] = await Promise.all([
       db.collection('studentRoster').doc(targetRegNo).get(),
@@ -68,6 +68,23 @@ export const handler: Handler = async (event) => {
         .select('status', 'eligibleForAttendance', 'creditHours')
         .get(),
     ]);
+
+    if (!rosterSnap.exists && !authCtx.isAdmin) {
+      throw new HttpError(
+        404,
+        'This registration number was not found in NSS EXC student database. Please contact your NSS Student coordinator.',
+        'NOT_FOUND_IN_ROSTER'
+      );
+    }
+
+    const rosterData = rosterSnap.exists ? (rosterSnap.data() as StudentRosterEntry) : undefined;
+    if (rosterData && rosterData.isActive === false && !authCtx.isAdmin) {
+      throw new HttpError(
+        403,
+        'This student roster record is currently inactive. Please contact your NSS Student coordinator.',
+        'INACTIVE_ROSTER_RECORD'
+      );
+    }
 
     const eligibleStatuses = new Set(
       policy.eligibleStatuses.length > 0 ? policy.eligibleStatuses : ['Published', 'Completed']
@@ -84,12 +101,9 @@ export const handler: Handler = async (event) => {
     });
     totalCreditHoursConducted = Math.round(totalCreditHoursConducted * 100) / 100;
 
-    const rosterData = rosterSnap.exists ? (rosterSnap.data() as StudentRosterEntry) : undefined;
-    if (authCtx.isAdmin && requestedRegNo) {
-      targetEmail = rosterData?.email ?? '';
-      linkedUid = rosterData?.linkedUid ?? null;
-      isVerified = Boolean(linkedUid);
-    }
+    const targetEmail = rosterData?.email ?? '';
+    const linkedUid = rosterData?.linkedUid ?? null;
+    const isVerified = Boolean(linkedUid);
 
     const semesterFaculty = rosterData?.semesterFaculties?.[semesterId];
     const isLegacyFall =
@@ -100,13 +114,12 @@ export const handler: Handler = async (event) => {
     const rosterFacultyId =
       semesterFaculty?.facultyId ||
       (isLegacyFall || isDirectRosterSem ? rosterData?.facultyId : '') ||
-      (semesterId === policy.activeSemesterId ? authCtx.userProfile.facultyId || '' : '');
+      '';
     const rosterFacultyName =
       semesterFaculty?.facultyName ||
       (isLegacyFall || isDirectRosterSem ? rosterData?.facultyName : '') ||
-      (semesterId === policy.activeSemesterId ? authCtx.userProfile.facultyName || '' : '');
-    const rosterStudentName =
-      rosterData?.studentName || authCtx.userProfile.displayName || '';
+      '';
+    const rosterStudentName = rosterData?.studentName || '';
 
     const summaryDoc = await getOrMaterializeStudentSummary({
       registrationNumber: targetRegNo,
@@ -148,7 +161,19 @@ export const handler: Handler = async (event) => {
       lastUpdated: summaryDoc.lastUpdated,
     };
 
-    return jsonResponse(200, { summary, policy, semesters });
+    return jsonResponse(200, {
+      summary,
+      studentProfile: {
+        registrationNumber: targetRegNo,
+        studentName: rosterStudentName || summaryDoc.studentName || '',
+        programme: rosterData?.programme || '',
+        department: rosterData?.department || '',
+        academicYear: rosterData?.academicYear || '',
+        facultyName: rosterFacultyName || summaryDoc.facultyName || '',
+      },
+      policy,
+      semesters,
+    });
   } catch (err) {
     return handleError(err);
   }

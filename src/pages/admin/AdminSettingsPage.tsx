@@ -51,6 +51,7 @@ export function AdminSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
+  const [clearingLogins, setClearingLogins] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -192,6 +193,25 @@ export function AdminSettingsPage() {
       setError(err instanceof Error ? err.message : 'Failed to recalculate summaries.');
     } finally {
       setRecalculating(false);
+    }
+  };
+
+  const handleClearStudentLogins = async () => {
+    const confirmed = window.confirm(
+      'Delete all saved student login accounts and email links? All student roster entries, faculties, events, attendance records, and admin accounts will remain 100% intact.'
+    );
+    if (!confirmed) return;
+
+    setClearingLogins(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await api.clearAllStudentLogins();
+      setSuccess(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to clear student login details.');
+    } finally {
+      setClearingLogins(false);
     }
   };
 
@@ -559,6 +579,25 @@ export function AdminSettingsPage() {
                     </li>
                   ))}
                 </ul>
+
+                <div className="border-t border-line pt-4">
+                  <h3 className="text-xs font-semibold text-ink">Student Login Reset</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-subtle">
+                    Delete all stored student login accounts and email-to-register-number links.
+                    Student roster, faculties, events, attendance records, and admin accounts are
+                    not affected.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={clearingLogins}
+                    onClick={() => void handleClearStudentLogins()}
+                    className="mt-3 rounded-lg border border-danger-border bg-danger-bg px-3.5 py-2 text-xs font-medium text-danger hover:opacity-90 disabled:opacity-50"
+                  >
+                    {clearingLogins
+                      ? 'Deleting Student Logins…'
+                      : 'Delete All Student Login Details'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

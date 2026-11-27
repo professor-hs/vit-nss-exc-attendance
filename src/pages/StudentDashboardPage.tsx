@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type {
   AttendanceRecord,
   SemesterRecord,
   StudentAttendanceSummary,
 } from '@shared/types';
+import {
+  isValidVitRegistrationNumber,
+  normalizeRegistrationNumber,
+} from '@shared/validation';
 import { AlertBanner } from '@/components/common/AlertBanner';
 import { EmptyState } from '@/components/common/EmptyState';
 import {
@@ -24,6 +28,16 @@ export function StudentDashboardPage() {
 
   const [semesterId, setSemesterId] = useState(policy.activeSemesterId || 'fall_2026_27');
   const [semesterList, setSemesterList] = useState<SemesterRecord[]>(initialSemesters);
+  const [activeRegNo, setActiveRegNo] = useState(profile?.registrationNumber || '');
+  const [lookupInput, setLookupInput] = useState(profile?.registrationNumber || '');
+  const [viewedStudentProfile, setViewedStudentProfile] = useState<{
+    registrationNumber: string;
+    studentName?: string;
+    programme?: string;
+    department?: string;
+    academicYear?: string;
+    facultyName?: string;
+  } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Present' | 'Absent'>('ALL');
@@ -57,12 +71,43 @@ export function StudentDashboardPage() {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
+  useEffect(() => {
+    if (!activeRegNo && profile?.registrationNumber) {
+      setActiveRegNo(profile.registrationNumber);
+      setLookupInput(profile.registrationNumber);
+    }
+  }, [activeRegNo, profile?.registrationNumber]);
+
+  const handleLookupRegNo = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = normalizeRegistrationNumber(lookupInput);
+    if (!cleaned) {
+      setError('Please enter a VIT Registration Number.');
+      return;
+    }
+    if (!isValidVitRegistrationNumber(cleaned)) {
+      setError(
+        'Invalid VIT Registration Number format. Expected format like 23MID0283 or 25BBA0017.'
+      );
+      return;
+    }
+    setError(null);
+    setLookupInput(cleaned);
+    setActiveRegNo(cleaned);
+    setCursorStack([undefined]);
+  };
+
   const loadSummary = useCallback(async () => {
+    if (!activeRegNo) return;
     setLoadingSummary(true);
     setError(null);
     try {
-      const res = await api.getStudentSummary({ semesterId });
+      const res = await api.getStudentSummary({
+        semesterId,
+        registrationNumber: activeRegNo,
+      });
       setSummary(res.summary);
+      setViewedStudentProfile(res.studentProfile ?? null);
       if (res.semesters?.length) {
         setSemesterList(res.semesters);
       }
@@ -71,14 +116,15 @@ export function StudentDashboardPage() {
     } finally {
       setLoadingSummary(false);
     }
-  }, [semesterId]);
+  }, [semesterId, activeRegNo]);
 
   const loadAttendance = useCallback(async () => {
+    if (!activeRegNo) return;
     setLoadingTable(true);
-    setError(null);
     try {
       const res = await api.getStudentAttendance({
         semesterId,
+        registrationNumber: activeRegNo,
         status: statusFilter,
         search: debouncedSearch || undefined,
         sort: sortDir,
@@ -93,11 +139,15 @@ export function StudentDashboardPage() {
       setNextCursor(res.nextCursor);
       setHasMore(res.hasMore);
     } catch (err) {
+      setRecords([]);
+      setTotalRecords(0);
+      setPresentCount(0);
+      setAbsentCount(0);
       setError(err instanceof Error ? err.message : 'Failed to load attendance records.');
     } finally {
       setLoadingTable(false);
     }
-  }, [semesterId, statusFilter, debouncedSearch, sortDir, pageSize, currentCursor]);
+  }, [semesterId, activeRegNo, statusFilter, debouncedSearch, sortDir, pageSize, currentCursor]);
 
   useEffect(() => {
     void loadSummary();
@@ -110,7 +160,11 @@ export function StudentDashboardPage() {
   const selectedSemesterObj = semesterList.find((s) => s.semesterId === semesterId);
   const displaySemesterName =
     selectedSemesterObj?.semesterName ?? summary?.semester ?? policy.activeSemester;
-  const displayFacultyName = summary?.facultyName || profile?.facultyName || '';
+  const displayStudentName =
+    summary?.studentName || viewedStudentProfile?.studentName || 'Student';
+  const displayRegNo = summary?.registrationNumber || activeRegNo || profile?.registrationNumber || '';
+  const displayFacultyName =
+    summary?.facultyName || viewedStudentProfile?.facultyName || '';
   const visibleRecords = records;
   const earnedCreditHours = summary?.totalCreditHoursEarned ?? 0;
   const totalCreditHoursConducted = Math.max(
@@ -130,14 +184,12 @@ export function StudentDashboardPage() {
                 Student EXC Dashboard
               </p>
               <h1 className="text-2xl font-semibold tracking-tight text-ink">
-                Welcome, {summary?.studentName || profile?.displayName || 'Student'}
+                {displayStudentName}
               </h1>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted">
                 <span>
                   Registration Number:{' '}
-                  <span className="font-mono font-medium text-ink">
-                    {profile?.registrationNumber}
-                  </span>
+                  <span className="font-mono font-medium text-ink">{displayRegNo}</span>
                 </span>
                 <span>·</span>
                 <span>
@@ -176,7 +228,7 @@ export function StudentDashboardPage() {
                 onClick={() => setShowProfilePanel((v) => !v)}
                 className="btn-secondary px-3 py-2 text-xs"
               >
-                {showProfilePanel ? 'Hide Profile' : 'Profile'}
+                {showProfilePanel ? 'Hide Details' : 'Details'}
               </button>
 
               <button
@@ -194,31 +246,51 @@ export function StudentDashboardPage() {
             </div>
           </div>
 
-          {/* Read-Only Verified Student Profile Panel */}
+          {/* Check Any Registration Number Bar */}
+          <form
+            onSubmit={handleLookupRegNo}
+            className="mt-5 flex flex-col gap-2.5 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="text-xs text-subtle">
+              <span className="font-medium text-ink">Check any student&apos;s EXC hours:</span>{' '}
+              Enter any VIT Registration Number below.
+            </div>
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <input
+                type="text"
+                aria-label="Enter VIT Registration Number to check"
+                value={lookupInput}
+                onChange={(e) => setLookupInput(e.target.value.toUpperCase())}
+                placeholder="e.g., 25BBA0017"
+                maxLength={12}
+                spellCheck={false}
+                className="input-field w-full py-1.5 font-mono text-xs uppercase sm:w-44"
+              />
+              <button type="submit" className="btn-primary shrink-0 px-3.5 py-1.5 text-xs">
+                Check
+              </button>
+            </div>
+          </form>
+
+          {/* Student Details Panel */}
           {showProfilePanel && profile && (
-            <div className="mt-6 border-t border-line pt-5">
+            <div className="mt-5 border-t border-line pt-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-subtle">
-                  Verified Student Identity (Read-Only)
+                  Student Details
                 </h2>
                 <span className="rounded-md border border-sage-border bg-sage px-2 py-0.5 text-xs font-medium text-forest-dark">
-                  Verified Account
+                  NSS EXC Roster
                 </span>
               </div>
               <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
                 <div>
-                  <dt className="text-xs text-subtle">Full Name</dt>
-                  <dd className="mt-0.5 font-medium text-ink">{profile.displayName || '—'}</dd>
+                  <dt className="text-xs text-subtle">Student Name</dt>
+                  <dd className="mt-0.5 font-medium text-ink">{displayStudentName || '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-subtle">VIT Registration Number</dt>
-                  <dd className="mt-0.5 font-mono font-medium text-ink">
-                    {profile.registrationNumber || '—'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-subtle">Institutional Email</dt>
-                  <dd className="mt-0.5 font-medium text-ink">{profile.email}</dd>
+                  <dd className="mt-0.5 font-mono font-medium text-ink">{displayRegNo || '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-subtle">Assigned NSS Faculty</dt>
@@ -226,27 +298,27 @@ export function StudentDashboardPage() {
                     {displayFacultyName || 'Not assigned yet'}
                   </dd>
                 </div>
-                {profile.programme && (
+                {viewedStudentProfile?.programme && (
                   <div>
                     <dt className="text-xs text-subtle">Programme</dt>
-                    <dd className="mt-0.5 font-medium text-ink">{profile.programme}</dd>
+                    <dd className="mt-0.5 font-medium text-ink">
+                      {viewedStudentProfile.programme}
+                    </dd>
                   </div>
                 )}
-                {profile.department && (
+                {viewedStudentProfile?.department && (
                   <div>
                     <dt className="text-xs text-subtle">School</dt>
-                    <dd className="mt-0.5 font-medium text-ink">{profile.department}</dd>
-                  </div>
-                )}
-                {profile.academicYear && (
-                  <div>
-                    <dt className="text-xs text-subtle">Academic Year</dt>
-                    <dd className="mt-0.5 font-medium text-ink">{profile.academicYear}</dd>
+                    <dd className="mt-0.5 font-medium text-ink">
+                      {viewedStudentProfile.department}
+                    </dd>
                   </div>
                 )}
                 <div>
-                  <dt className="text-xs text-subtle">Account Status</dt>
-                  <dd className="mt-0.5 font-medium text-forest">Verified &amp; Identity Locked</dd>
+                  <dt className="text-xs text-subtle">Signed-In VIT Account</dt>
+                  <dd className="mt-0.5 font-mono text-xs font-medium text-muted">
+                    {profile.email}
+                  </dd>
                 </div>
               </dl>
             </div>

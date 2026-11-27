@@ -5,8 +5,9 @@ import type {
   AuditLogEntry,
   EventStatus,
 } from '../../shared/types';
-import { EVENT_STATUSES } from '../../shared/validation';
+import { EVENT_STATUSES, chunkArray, normalizeEmail } from '../../shared/validation';
 import {
+  getEnvAdminRoleMap,
   listAdminAccessEntries,
   removeAdminAccess,
   upsertAdminAccess,
@@ -14,7 +15,7 @@ import {
 import { recordAuditLog } from './lib/audit';
 import { authenticateRequest } from './lib/authMiddleware';
 import { decodeCursor, encodeCursor } from './lib/cursor';
-import { getAdminDb } from './lib/firebaseAdmin';
+import { getAdminAuth, getAdminDb } from './lib/firebaseAdmin';
 import {
   handleError,
   HttpError,
@@ -34,7 +35,8 @@ interface AdminSettingsPostBody extends Partial<AttendancePolicyConfig> {
     | 'update_policy'
     | 'recalculate_summaries'
     | 'save_access'
-    | 'remove_access';
+    | 'remove_access'
+    | 'clear_student_logins';
   semesterId?: string;
   email?: string;
   displayName?: string;
@@ -161,6 +163,121 @@ export const handler: Handler = async (event) => {
       return jsonResponse(200, {
         adminAccess: entries,
         message: `Removed admin/editor access for ${email.toLowerCase()}.`,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Action 2b: Delete all student login accounts & unlink email bindings
+    // (Preserves 100% of admin accounts, student roster entries, events, faculties & attendance!)
+    // -------------------------------------------------------------------------
+    if (body.action === 'clear_student_logins') {
+      const auth = getAdminAuth();
+      const [activeAdmins, envAdminMap] = await Promise.all([
+        listAdminAccessEntries(),
+        Promise.resolve(getEnvAdminRoleMap()),
+      ]);
+      const protectedAdminEmails = new Set<string>([
+        normalizeEmail(authCtx.email),
+        ...activeAdmins.map((a) => normalizeEmail(a.email)),
+        ...Array.from(envAdminMap.keys()),
+      ]);
+
+      // 1. Delete all non-admin student users from Firebase Auth
+      const uidsToDelete: string[] = [];
+      let nextPageToken: string | undefined;
+      do {
+        const listRes = await auth.listUsers(1000, nextPageToken);
+        for (const u of listRes.users) {
+          const email = normalizeEmail(u.email ?? '');
+          const isClaimAdmin =
+            u.customClaims?.admin === true || u.customClaims?.role === 'admin';
+          if (u.uid === authCtx.uid || protectedAdminEmails.has(email) || isClaimAdmin) {
+            continue;
+          }
+          uidsToDelete.push(u.uid);
+        }
+        nextPageToken = listRes.pageToken;
+      } while (nextPageToken);
+
+      let deletedAuthUsers = 0;
+      for (const uidChunk of chunkArray(uidsToDelete, 500)) {
+        const delRes = await auth.deleteUsers(uidChunk);
+        deletedAuthUsers += delRes.successCount;
+      }
+
+      // 2. Delete all non-admin student docs from Firestore `users/`
+      const usersSnap = await db.collection('users').get();
+      const userDocsToDelete = usersSnap.docs.filter((doc) => {
+        const email = normalizeEmail((doc.get('email') as string | undefined) ?? '');
+        const role = (doc.get('role') as string | undefined) ?? 'student';
+        return (
+          doc.id !== authCtx.uid &&
+          role !== 'admin' &&
+          !protectedAdminEmails.has(email)
+        );
+      });
+
+      for (const chunk of chunkArray(userDocsToDelete, 400)) {
+        const batch = db.batch();
+        chunk.forEach((doc) => batch.delete(doc.ref));
+        await batch.commit();
+      }
+
+      // 3. Clear `linkedUid` & `email` bindings on `studentRoster` (KEEP all students intact!)
+      const now = new Date().toISOString();
+      const rosterSnap = await db.collection('studentRoster').get();
+      const rosterToClear = rosterSnap.docs.filter(
+        (doc) => Boolean(doc.get('linkedUid')) || Boolean(doc.get('email'))
+      );
+
+      for (const chunk of chunkArray(rosterToClear, 400)) {
+        const batch = db.batch();
+        chunk.forEach((doc) => {
+          batch.set(
+            doc.ref,
+            { linkedUid: null, email: '', updatedAt: now },
+            { merge: true }
+          );
+        });
+        await batch.commit();
+      }
+
+      // 4. Clear `linkedUid`, `isVerified`, `email` on `studentSummaries` (KEEP all credit hours!)
+      const summariesSnap = await db.collection('studentSummaries').get();
+      const summariesToClear = summariesSnap.docs.filter(
+        (doc) =>
+          Boolean(doc.get('linkedUid')) ||
+          doc.get('isVerified') === true ||
+          Boolean(doc.get('email'))
+      );
+
+      for (const chunk of chunkArray(summariesToClear, 400)) {
+        const batch = db.batch();
+        chunk.forEach((doc) => {
+          batch.set(
+            doc.ref,
+            { linkedUid: null, isVerified: false, email: '', lastUpdated: now },
+            { merge: true }
+          );
+        });
+        await batch.commit();
+      }
+
+      await invalidateDashboardCache();
+      await recordAuditLog({
+        action: 'STUDENT_LOGINS_CLEARED',
+        performedBy: authCtx.uid,
+        performedByEmail: authCtx.email,
+        description: `Deleted all student login details: ${deletedAuthUsers} Firebase Auth accounts, ${userDocsToDelete.length} user profiles, cleared ${rosterToClear.length} roster links & ${summariesToClear.length} summary links (roster, faculties, events & attendance preserved).`,
+        affectedRecords: deletedAuthUsers + userDocsToDelete.length + rosterToClear.length,
+      });
+
+      return jsonResponse(200, {
+        deletedAuthUsers,
+        deletedUserDocs: userDocsToDelete.length,
+        clearedRosterLinks: rosterToClear.length,
+        clearedSummaries: summariesToClear.length,
+        message: `Deleted ${deletedAuthUsers} student login accounts, ${userDocsToDelete.length} student profiles, and cleared ${rosterToClear.length} email/account links. All student roster, faculty, event, and attendance records were preserved.`,
       });
     }
 

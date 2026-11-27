@@ -18,7 +18,7 @@ export function VerifyStudentPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (profile?.isVerified) {
+  if (profile?.isVerified && profile.registrationNumber) {
     return <Navigate to="/dashboard" replace />;
   }
 
@@ -30,13 +30,13 @@ export function VerifyStudentPage() {
     const cleaned = normalizeRegistrationNumber(regNoInput);
 
     if (!cleaned) {
-      setError('Please enter your VIT Registration Number.');
+      setError('Please enter a VIT Registration Number.');
       return;
     }
 
     if (!isValidVitRegistrationNumber(cleaned)) {
       setError(
-        'Invalid VIT Registration Number format. Expected format such as 23MID0283 or 24BCE1042.'
+        'Invalid VIT Registration Number format. Expected format such as 23MID0283 or 25BBA0017.'
       );
       return;
     }
@@ -52,7 +52,7 @@ export function VerifyStudentPage() {
       setError(
         err instanceof Error
           ? err.message
-          : 'Unable to verify registration number. Please contact your NSS coordinator.'
+          : 'This registration number was not found in NSS EXC student database. Please contact your NSS Student coordinator.'
       );
     } finally {
       setSubmitting(false);
@@ -63,7 +63,7 @@ export function VerifyStudentPage() {
     <div className="flex min-h-screen flex-col bg-canvas">
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-4 sm:px-6">
-          <BrandLogo size="sm" subtitle="Student Identity Verification" />
+          <BrandLogo size="sm" subtitle="Student Attendance Lookup" />
           <div className="flex items-center gap-2">
             {isAdmin && (
               <button
@@ -89,15 +89,17 @@ export function VerifyStudentPage() {
       <main className="mx-auto flex w-full max-w-md flex-1 items-center justify-center px-4 py-12">
         <div className="card-padded w-full p-8">
           <p className="text-xs font-semibold uppercase tracking-wider text-forest">
-            First-Time Verification
+            Student Attendance Lookup
           </p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
             Welcome to NSS EXC Attendance Portal.
           </h1>
-          <p className="mt-1.5 text-sm text-muted">Enter your VIT Registration Number.</p>
+          <p className="mt-1.5 text-sm text-muted">
+            Enter any VIT Registration Number to view NSS EXC credit hours and attendance.
+          </p>
 
           <div className="mt-5 rounded-lg border border-line bg-canvas px-4 py-3 text-xs text-muted">
-            <span className="text-subtle">Authenticated VIT Email: </span>
+            <span className="text-subtle">Signed-In VIT Email: </span>
             <span className="font-mono font-medium text-ink">{profile?.email}</span>
           </div>
 
@@ -105,7 +107,7 @@ export function VerifyStudentPage() {
             {error && (
               <AlertBanner
                 variant="error"
-                title="Verification Failed"
+                title="Lookup Failed"
                 message={error}
                 onDismiss={() => setError(null)}
               />
@@ -135,7 +137,7 @@ export function VerifyStudentPage() {
               />
               {!formatValid && (
                 <p className="mt-1.5 text-xs text-warning">
-                  Format: 2 digits + 3 letters + 4 digits (e.g., 23MID0283, 24BCE1042).
+                  Format: 2 digits + 3 letters + 4 digits (e.g., 23MID0283, 25BBA0017).
                 </p>
               )}
             </div>
@@ -148,11 +150,11 @@ export function VerifyStudentPage() {
               {submitting ? (
                 <>
                   <IconSpinner className="h-4 w-4" />
-                  <span>Verifying Registration Number…</span>
+                  <span>Loading Attendance…</span>
                 </>
               ) : (
                 <>
-                  <span>Verify &amp; Continue</span>
+                  <span>View Attendance</span>
                   <IconArrowRight className="h-4 w-4" />
                 </>
               )}
@@ -160,9 +162,8 @@ export function VerifyStudentPage() {
           </form>
 
           <p className="mt-6 border-t border-line pt-5 text-xs leading-relaxed text-subtle">
-            Your registration number is verified against the administrator-imported NSS student
-            roster and permanently linked to your VIT Google account. Once linked, it cannot be
-            modified without administrator intervention.
+            From your signed-in VIT Google account, you can check your own or any other NSS
+            student&rsquo;s EXC credit hours by entering their registration number at any time.
           </p>
         </div>
       </main>
