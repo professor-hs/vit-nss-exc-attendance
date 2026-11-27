@@ -185,7 +185,12 @@ export const api = {
     }),
 
   archiveEvent: (eventId: string, action: 'archive' | 'restore' | 'delete' = 'archive') =>
-    requestJson<{ event?: NssEvent; deleted?: boolean; message: string }>('archive-event', {
+    requestJson<{
+      event?: NssEvent;
+      deleted?: boolean;
+      removedAttendanceCount?: number;
+      message: string;
+    }>('archive-event', {
       method: 'POST',
       body: { eventId, action },
     }),
@@ -228,6 +233,15 @@ export const api = {
     }>('upload-attendance', {
       method: 'POST',
       body: { mode: 'remove', ...params },
+    }),
+
+  submitZeroAttendance: (eventId: string) =>
+    requestJson<{
+      uploadJob: AttendanceUploadLog;
+      message: string;
+    }>('upload-attendance', {
+      method: 'POST',
+      body: { mode: 'submit_zero', eventId },
     }),
 
   // High-Volume Bulk Attendance Upload (Preview, Job Init, Batch Step, Background Worker, Retry, Status)

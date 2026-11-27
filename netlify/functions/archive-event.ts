@@ -1,5 +1,17 @@
 import type { Handler } from '@netlify/functions';
-import type { EventStatus, NssEvent } from '../../shared/types';
+import { computePercentageFromCounters } from '../../shared/attendancePolicy';
+import {
+  DEFAULT_SEMESTER_ID,
+  type AttendanceRecord,
+  type EventStatus,
+  type NssEvent,
+  type StudentSummaryDoc,
+} from '../../shared/types';
+import {
+  buildStudentSummaryDocId,
+  chunkArray,
+  normalizeRegistrationNumber,
+} from '../../shared/validation';
 import { recordAuditLog } from './lib/audit';
 import { authenticateRequest } from './lib/authMiddleware';
 import { getAdminDb } from './lib/firebaseAdmin';
@@ -11,7 +23,9 @@ import {
   requireMethod,
 } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
+import { getSemesterById } from './lib/semesters';
 import {
+  fetchDocsInChunks,
   invalidateDashboardCache,
   recalculateSemesterSummaries,
 } from './lib/summaries';
@@ -46,23 +60,81 @@ export const handler: Handler = async (event) => {
     }
 
     const existing = snap.data() as NssEvent;
-    const semesterId = existing.semesterId || policy.activeSemesterId;
+    const semesterId = (existing.semesterId || policy.activeSemesterId || DEFAULT_SEMESTER_ID)
+      .trim()
+      .toLowerCase();
     const now = new Date().toISOString();
 
     if (action === 'delete') {
-      // Prevent accidental deletion of events containing attendance records
-      const attendanceCheck = await db
-        .collection('attendance')
-        .where('eventId', '==', eventId)
-        .limit(1)
-        .get();
+      // Permanently delete event AND cleanly cascade-remove any marked attendance records,
+      // subtracting credit hours & event counts from affected student summaries (never touching roster).
+      const [attSnap, semesterDoc] = await Promise.all([
+        db.collection('attendance').where('eventId', '==', eventId).get(),
+        getSemesterById(semesterId),
+      ]);
 
-      if (!attendanceCheck.empty) {
-        throw new HttpError(
-          409,
-          'Cannot delete an event that already has attendance records. Archive the event instead to preserve historical student records.',
-          'EVENT_HAS_ATTENDANCE'
+      const eligibleEventCount = semesterDoc?.eligibleEventCount ?? 0;
+      const attDocs = attSnap.docs;
+      let removedAttendanceCount = 0;
+
+      if (attDocs.length > 0) {
+        const affectedRegNos = Array.from(
+          new Set(
+            attDocs
+              .map((d) =>
+                normalizeRegistrationNumber((d.get('registrationNumber') as string | undefined) || '')
+              )
+              .filter(Boolean)
+          )
         );
+        const summaryIds = affectedRegNos.map((regNo) =>
+          buildStudentSummaryDocId(semesterId, regNo)
+        );
+        const summaryMap = await fetchDocsInChunks<StudentSummaryDoc>(
+          'studentSummaries',
+          summaryIds
+        );
+
+        // 180 records × 2 writes (delete attendance + update studentSummary) = 360 writes <= 500 limit
+        for (const chunk of chunkArray(attDocs, 180)) {
+          const batch = db.batch();
+          for (const doc of chunk) {
+            const rec = doc.data() as AttendanceRecord;
+            batch.delete(doc.ref);
+            removedAttendanceCount += 1;
+
+            const regNo = normalizeRegistrationNumber(rec.registrationNumber || '');
+            const summaryId = buildStudentSummaryDocId(semesterId, regNo);
+            const prevSummary = summaryMap.get(summaryId);
+            if (prevSummary && rec.attendanceStatus === 'Present') {
+              const removedHours = Number(rec.creditHoursSnapshot) || 0;
+              const nextEventsAttended = Math.max(0, (prevSummary.eventsAttended ?? 0) - 1);
+              const nextTotalHours = Math.max(
+                0,
+                Math.round(((prevSummary.totalCreditHours ?? 0) - removedHours) * 100) / 100
+              );
+              const computed = computePercentageFromCounters({
+                eventsAttended: nextEventsAttended,
+                eligibleEventCount,
+                totalCreditHours: nextTotalHours,
+                policy,
+              });
+
+              batch.set(
+                db.collection('studentSummaries').doc(summaryId),
+                {
+                  eventsAttended: nextEventsAttended,
+                  totalCreditHours: nextTotalHours,
+                  eligibleEventCount,
+                  attendancePercentage: computed.attendancePercentage,
+                  lastUpdated: now,
+                },
+                { merge: true }
+              );
+            }
+          }
+          await batch.commit();
+        }
       }
 
       await docRef.delete();
@@ -76,15 +148,22 @@ export const handler: Handler = async (event) => {
           performedByEmail: authCtx.email,
           eventId,
           semesterId,
-          description: `Deleted event "${existing.eventName}" (no attendance records present).`,
-          affectedRecords: 1,
+          description:
+            removedAttendanceCount > 0
+              ? `Deleted event "${existing.eventName}" and removed ${removedAttendanceCount} marked attendance record(s).`
+              : `Deleted event "${existing.eventName}" (no attendance records present).`,
+          affectedRecords: 1 + removedAttendanceCount,
         }),
       ]);
 
       return jsonResponse(200, {
         eventId,
         deleted: true,
-        message: 'Event deleted successfully.',
+        removedAttendanceCount,
+        message:
+          removedAttendanceCount > 0
+            ? `Deleted "${existing.eventName}" and removed ${removedAttendanceCount} marked attendance record(s).`
+            : 'Event deleted successfully.',
       });
     }
 

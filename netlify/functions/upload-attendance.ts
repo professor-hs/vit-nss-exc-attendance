@@ -43,7 +43,7 @@ import {
 } from './lib/summaries';
 
 interface UploadAttendanceRequest {
-  mode?: 'preview' | 'init_job' | 'process_batch' | 'retry_failed' | 'remove';
+  mode?: 'preview' | 'init_job' | 'process_batch' | 'retry_failed' | 'remove' | 'submit_zero';
   dryRun?: boolean; // Backward-compatible flag
   eventId?: string;
   registrationNumbers?: string[];
@@ -462,6 +462,92 @@ export const handler: Handler = async (event) => {
       });
     }
 
+    // MODE 2c: Explicitly submit attendance as 0 EXC attended (e.g., when no EXC student attended the event)
+    if (mode === 'submit_zero') {
+      const eventId = (body.eventId ?? '').trim();
+      if (!eventId) {
+        throw new HttpError(400, 'Please select an event first.', 'MISSING_EVENT_ID');
+      }
+
+      const db = getAdminDb();
+      const eventRef = db.collection('events').doc(eventId);
+      const eventSnap = await eventRef.get();
+      if (!eventSnap.exists) {
+        throw new HttpError(404, 'Selected event was not found.', 'EVENT_NOT_FOUND');
+      }
+
+      const nssEvent = eventSnap.data() as NssEvent;
+      if (nssEvent.status === 'Archived') {
+        throw new HttpError(
+          400,
+          'Cannot submit attendance to an archived event. Restore the event first if needed.',
+          'EVENT_ARCHIVED'
+        );
+      }
+
+      const eventSemesterId = (nssEvent.semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
+      const uploadRef = db.collection('attendanceUploads').doc();
+      const now = new Date().toISOString();
+
+      const jobDoc: AttendanceUploadLog & { baseAlreadyExistingCount: number } = {
+        uploadId: uploadRef.id,
+        eventId,
+        eventName: nssEvent.eventName,
+        semesterId: eventSemesterId,
+        uploadedBy: authCtx.uid,
+        uploadedByEmail: authCtx.email,
+        source: 'manual',
+        totalSubmitted: 0,
+        totalValid: 0,
+        totalAccepted: 0,
+        totalRejected: 0,
+        alreadyExistingCount: 0,
+        baseAlreadyExistingCount: 0,
+        invalidCount: 0,
+        duplicateCount: 0,
+        notInRosterCount: 0,
+        failedCount: 0,
+        totalBatches: 0,
+        completedBatches: 0,
+        failedBatches: [],
+        batchSize: SAFE_STUDENTS_PER_BATCH,
+        timestamp: now,
+        updatedAt: now,
+        uploadStatus: 'completed',
+        completedAt: now,
+      };
+
+      const writeBatch = db.batch();
+      writeBatch.set(uploadRef, jobDoc);
+      writeBatch.set(
+        eventRef,
+        {
+          attendanceCount: Number(nssEvent.attendanceCount ?? 0),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      await writeBatch.commit();
+
+      await Promise.all([
+        invalidateDashboardCache(eventSemesterId),
+        recordAuditLog({
+          action: 'ATTENDANCE_UPLOADED',
+          performedBy: authCtx.uid,
+          performedByEmail: authCtx.email,
+          eventId,
+          semesterId: eventSemesterId,
+          description: `Submitted attendance for "${nssEvent.eventName}" as 0 EXC students attended.`,
+          affectedRecords: 0,
+        }),
+      ]);
+
+      return jsonResponse(200, {
+        uploadJob: jobDoc,
+        message: `Attendance submitted for "${nssEvent.eventName}" with 0 EXC students attended.`,
+      });
+    }
+
     // MODE 3 & 4: Preview or Initialize Scalable Bulk Upload Job
     const eventId = (body.eventId ?? '').trim();
     const rawList = Array.isArray(body.registrationNumbers) ? body.registrationNumbers : [];
@@ -545,12 +631,33 @@ export const handler: Handler = async (event) => {
 
     await initBatch.commit();
 
+    if (chunks.length === 0) {
+      await Promise.all([
+        db.collection('events').doc(preview.eventId).set(
+          {
+            updatedAt: now,
+          },
+          { merge: true }
+        ),
+        invalidateDashboardCache(preview.semesterId),
+        recordAuditLog({
+          action: 'ATTENDANCE_UPLOADED',
+          performedBy: authCtx.uid,
+          performedByEmail: authCtx.email,
+          eventId: preview.eventId,
+          semesterId: preview.semesterId,
+          description: `Submitted attendance (${source.toUpperCase()}) for "${preview.eventName}": 0 new EXC students matched (${preview.notInRosterCount} non-EXC/other-semester excluded, ${preview.alreadyMarkedCount} already marked out of ${preview.totalSubmitted} submitted).`,
+          affectedRecords: 0,
+        }),
+      ]);
+    }
+
     return jsonResponse(202, {
       uploadJob: jobDoc,
       preview,
       message:
         chunks.length === 0
-          ? 'No new attendance records to write.'
+          ? `Attendance submitted for "${preview.eventName}" with 0 new EXC students matched.`
           : `Upload job ${uploadRef.id} queued across ${chunks.length} safe batch(es) of up to ${SAFE_STUDENTS_PER_BATCH} records each.`,
     });
   } catch (err) {

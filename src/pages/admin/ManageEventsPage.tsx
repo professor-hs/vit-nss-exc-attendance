@@ -68,9 +68,12 @@ export function ManageEventsPage() {
     evt: NssEvent,
     action: 'archive' | 'restore' | 'delete'
   ) => {
+    const markedCount = evt.attendanceCount ?? 0;
     const promptMsg =
       action === 'delete'
-        ? `Permanently delete "${evt.eventName}"? (Only allowed when zero attendance records exist.)`
+        ? markedCount > 0
+          ? `Permanently delete "${evt.eventName}"?\n\nThis will also remove its ${markedCount.toLocaleString()} marked EXC attendance record(s) and deduct those credit hours from student summaries.`
+          : `Permanently delete "${evt.eventName}"?`
         : action === 'archive'
           ? `Archive "${evt.eventName}"? Historical attendance will be preserved and semester summaries recalculated.`
           : `Restore "${evt.eventName}" to Published status and recalculate summaries?`;
@@ -245,7 +248,6 @@ export function ManageEventsPage() {
                 <tbody className="divide-y divide-line bg-surface">
                   {filteredEvents.map((evt) => {
                     const busy = actionBusyId === evt.eventId;
-                    const hasAttendance = (evt.attendanceCount ?? 0) > 0;
                     return (
                       <tr key={evt.eventId} className="hover:bg-canvas/50">
                         <td className="px-5 py-3.5">
@@ -329,16 +331,14 @@ export function ManageEventsPage() {
                                   </button>
                                 )}
 
-                                {!hasAttendance && (
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void handleArchiveAction(evt, 'delete')}
-                                    className="rounded-md border border-danger-border px-2.5 py-1 font-medium text-danger hover:bg-danger-bg"
-                                  >
-                                    Delete
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleArchiveAction(evt, 'delete')}
+                                  className="rounded-md border border-danger-border px-2.5 py-1 font-medium text-danger hover:bg-danger-bg"
+                                >
+                                  Delete
+                                </button>
                               </>
                             )}
                           </div>

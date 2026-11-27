@@ -285,6 +285,32 @@ export function UploadAttendancePage() {
     }
   };
 
+  const handleSubmitZeroAttendance = async () => {
+    if (!selectedEvent) return;
+    const confirmed = window.confirm(
+      `Submit attendance for "${selectedEvent.eventName}" as 0 EXC students attended?\n\nThis records a completed 0-EXC attendance submission for this event.`
+    );
+    if (!confirmed) return;
+
+    setRunningJob(true);
+    setError(null);
+    setPreview(null);
+    try {
+      const res = await api.submitZeroAttendance(selectedEvent.eventId);
+      setActiveJob(res.uploadJob);
+      setManualText('');
+      setCsvFileName('');
+      setCsvRegNos([]);
+      await loadInitialData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to submit 0 EXC attendance.'
+      );
+    } finally {
+      setRunningJob(false);
+    }
+  };
+
   const handleRetryFailedBatches = async (uploadId: string) => {
     setRetrying(true);
     setError(null);
@@ -340,7 +366,9 @@ export function UploadAttendancePage() {
               <div>
                 <h2 className="text-base font-semibold text-ink">
                   {activeJob.uploadStatus === 'completed'
-                    ? 'Attendance uploaded successfully.'
+                    ? activeJob.totalAccepted === 0
+                      ? 'Attendance submitted — 0 EXC students attended.'
+                      : 'Attendance uploaded successfully.'
                     : activeJob.uploadStatus === 'completed_with_errors'
                       ? 'Upload partially completed — failed batches can be retried safely.'
                       : activeJob.uploadStatus === 'failed'
@@ -703,6 +731,15 @@ export function UploadAttendancePage() {
                       <span>Validate &amp; Preview</span>
                     )}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSubmitZeroAttendance()}
+                    disabled={previewing || runningJob || !selectedEventId}
+                    className="btn-secondary"
+                    title="Submit this event's attendance as 0 EXC students attended"
+                  >
+                    Submit as 0 EXC
+                  </button>
                   {preview && (
                     <button
                       type="button"
@@ -727,8 +764,19 @@ export function UploadAttendancePage() {
                   <p className="mt-0.5 text-xs text-subtle">
                     Only EXC students registered in <strong>{preview.semesterName}</strong> are
                     counted and recorded. Non-EXC attendees or students from other semesters are
-                    automatically excluded. Will write across{' '}
-                    <strong>{preview.estimatedBatches}</strong> safe atomic batch(es).
+                    automatically excluded.{' '}
+                    {preview.validCount === 0 ? (
+                      <>
+                        No new EXC students matched — click{' '}
+                        <strong>Confirm &amp; Submit (0 EXC)</strong> to record 0 EXC attendance
+                        for this event.
+                      </>
+                    ) : (
+                      <>
+                        Will write across <strong>{preview.estimatedBatches}</strong> safe atomic
+                        batch(es).
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -833,7 +881,7 @@ export function UploadAttendancePage() {
                   <button
                     type="button"
                     onClick={() => void handleConfirmUpload()}
-                    disabled={runningJob || preview.validCount === 0}
+                    disabled={runningJob}
                     className="btn-primary"
                   >
                     {runningJob ? (
@@ -844,7 +892,9 @@ export function UploadAttendancePage() {
                     ) : (
                       <>
                         <IconCheck className="h-4 w-4" />
-                        Confirm &amp; Upload ({preview.validCount.toLocaleString()})
+                        {preview.validCount === 0
+                          ? 'Confirm & Submit (0 EXC)'
+                          : `Confirm & Upload (${preview.validCount.toLocaleString()})`}
                       </>
                     )}
                   </button>
