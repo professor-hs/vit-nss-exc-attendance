@@ -31,6 +31,7 @@ import {
 } from './lib/http';
 import { enforceRateLimit } from './lib/rateLimit';
 import {
+  ensureSemesterExcReconciled,
   fetchDocsInChunks,
   invalidateDashboardCache,
   isStudentInSemesterRoster,
@@ -108,13 +109,15 @@ async function validateAttendanceList(eventId: string, rawList: string[]) {
     buildAttendanceDocId(eventId, regNo)
   );
 
+  const eventSemesterId = (nssEvent.semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
+  const eventSemesterLabel = nssEvent.semester || eventSemesterId;
+  await ensureSemesterExcReconciled(eventSemesterId);
+
   const [rosterMap, existingAttendanceMap] = await Promise.all([
     fetchDocsInChunks<StudentRosterEntry>('studentRoster', candidateRegNos),
     fetchDocsInChunks<AttendanceRecord>('attendance', attendanceDocIds),
   ]);
 
-  const eventSemesterId = (nssEvent.semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
-  const eventSemesterLabel = nssEvent.semester || eventSemesterId;
   const validRegistrationNumbers: string[] = [];
   let notInRosterCount = 0;
   let alreadyMarkedCount = 0;
@@ -122,15 +125,15 @@ async function validateAttendanceList(eventId: string, rawList: string[]) {
   for (const regNo of candidateRegNos) {
     const rosterEntry = rosterMap.get(regNo);
     // STRICT semester-scoped EXC roster check FIRST:
-    // Students registered only in another semester (e.g. Fall) are ALWAYS rejected as NOT_IN_ROSTER
-    // and never merged into this semester!
+    // Non-EXC attendees and students from other semesters (e.g. Fall) are ALWAYS skipped as NOT_IN_ROSTER
+    // so only EXC students registered in this semester are counted!
     if (!isStudentInSemesterRoster(rosterEntry, eventSemesterId)) {
       notInRosterCount += 1;
       if (rejected.length < MAX_REJECTED_ITEMS_IN_RESPONSE) {
         rejected.push({
           registrationNumber: regNo,
           reason: 'NOT_IN_ROSTER',
-          message: `Registration number is not in the ${eventSemesterLabel} EXC student roster.`,
+          message: `Not an EXC student in ${eventSemesterLabel} roster (excluded — only ${eventSemesterLabel} EXC students are counted).`,
         });
       }
       continue;

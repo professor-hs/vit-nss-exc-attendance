@@ -1,14 +1,23 @@
 import type { Handler } from '@netlify/functions';
-import type { AttendanceRecord, StudentRosterEntry } from '../../shared/types';
+import {
+  DEFAULT_SEMESTER_ID,
+  type AttendanceRecord,
+  type NssEvent,
+  type StudentRosterEntry,
+} from '../../shared/types';
 import { authenticateRequest } from './lib/authMiddleware';
 import { decodeCursor, encodeCursor } from './lib/cursor';
 import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, HttpError, jsonResponse, requireMethod } from './lib/http';
-import { fetchDocsInChunks } from './lib/summaries';
+import {
+  ensureSemesterExcReconciled,
+  fetchDocsInChunks,
+  isStudentInSemesterRoster,
+} from './lib/summaries';
 
 /**
  * Cursor-paginated event participation endpoint for Admins.
- * Fetches attendance records for a specific `eventId` in pages of 25–50.
+ * Fetches ONLY registered EXC students' attendance records for a specific `eventId` in pages of 25–50.
  */
 export const handler: Handler = async (event) => {
   try {
@@ -30,6 +39,12 @@ export const handler: Handler = async (event) => {
     const cursorValues = decodeCursor(event.queryStringParameters?.cursor);
 
     const db = getAdminDb();
+    const eventSnap = await db.collection('events').doc(eventId).get();
+    const eventData = eventSnap.exists ? (eventSnap.data() as NssEvent) : null;
+    const eventSemesterId = (eventData?.semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
+
+    await ensureSemesterExcReconciled(eventSemesterId);
+
     const baseQuery = db.collection('attendance').where('eventId', '==', eventId);
     const countSnap = await baseQuery.count().get();
 
@@ -52,15 +67,19 @@ export const handler: Handler = async (event) => {
       records.map((r) => r.registrationNumber)
     );
 
-    const items = records.map((rec) => {
-      const stu = rosterMap.get(rec.registrationNumber);
-      return {
-        ...rec,
-        studentName: stu?.studentName || '',
-        email: stu?.email || '',
-        department: stu?.department || '',
-      };
-    });
+    const items = records
+      .filter((rec) =>
+        isStudentInSemesterRoster(rosterMap.get(rec.registrationNumber), eventSemesterId)
+      )
+      .map((rec) => {
+        const stu = rosterMap.get(rec.registrationNumber);
+        return {
+          ...rec,
+          studentName: stu?.studentName || '',
+          email: stu?.email || '',
+          department: stu?.department || '',
+        };
+      });
 
     const last = records[records.length - 1];
     const nextCursor = hasMore && last ? encodeCursor([last.uploadedAt]) : null;

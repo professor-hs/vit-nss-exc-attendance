@@ -28,6 +28,7 @@ import { listSemesters } from './lib/semesters';
 import {
   invalidateDashboardCache,
   recalculateSemesterSummaries,
+  reconcileSemesterExcAttendance,
 } from './lib/summaries';
 
 interface AdminSettingsPostBody extends Partial<AttendancePolicyConfig> {
@@ -288,6 +289,7 @@ export const handler: Handler = async (event) => {
     // -------------------------------------------------------------------------
     if (body.action === 'recalculate_summaries') {
       const targetSemesterId = (body.semesterId || current.activeSemesterId).trim().toLowerCase();
+      const excSync = await reconcileSemesterExcAttendance(targetSemesterId, current);
       const recalc = await recalculateSemesterSummaries(targetSemesterId, current);
       await invalidateDashboardCache(targetSemesterId);
 
@@ -296,13 +298,18 @@ export const handler: Handler = async (event) => {
         performedBy: authCtx.uid,
         performedByEmail: authCtx.email,
         semesterId: targetSemesterId,
-        description: `Recalculated ${recalc.updatedSummaries} student summary record(s) for semester ${targetSemesterId} (${recalc.eligibleEventCount} eligible events).`,
-        affectedRecords: recalc.updatedSummaries,
+        description: `Reconciled EXC attendance & summaries for ${targetSemesterId}: ${excSync.updatedEvents} event count(s) synced, ${excSync.removedStrayAttendance} non-EXC attendance doc(s) removed, ${recalc.updatedSummaries + excSync.updatedSummaries} summary record(s) updated.`,
+        affectedRecords:
+          recalc.updatedSummaries +
+          excSync.updatedSummaries +
+          excSync.updatedEvents +
+          excSync.removedStrayAttendance,
       });
 
       return jsonResponse(200, {
         ...recalc,
-        message: `Recalculated ${recalc.updatedSummaries} student summaries (${recalc.eligibleEventCount} eligible events).`,
+        ...excSync,
+        message: `Synced EXC attendance for ${targetSemesterId}: ${excSync.updatedEvents} event(s) updated, ${excSync.removedStrayAttendance} non-EXC record(s) removed, and ${recalc.updatedSummaries + excSync.updatedSummaries} summaries recalculated.`,
       });
     }
 

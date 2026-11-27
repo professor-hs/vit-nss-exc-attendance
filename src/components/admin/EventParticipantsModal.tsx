@@ -65,7 +65,7 @@ export function EventParticipantsModal({ event, onClose }: EventParticipantsModa
         event
           ? `${formatEventDate(event.eventDate)} · ${formatCreditHours(
               event.creditHours
-            )} EXC hrs · ${totalCount.toLocaleString()} participant(s)`
+            )} EXC hrs · ${totalCount.toLocaleString()} EXC participant(s)`
           : undefined
       }
       size="xl"

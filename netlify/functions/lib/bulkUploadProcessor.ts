@@ -1,12 +1,13 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { computePercentageFromCounters } from '../../../shared/attendancePolicy';
-import type {
-  AttendanceRecord,
-  AttendanceUploadLog,
-  NssEvent,
-  StudentRosterEntry,
-  StudentSummaryDoc,
-  UploadBatchDoc,
+import {
+  DEFAULT_SEMESTER_ID,
+  type AttendanceRecord,
+  type AttendanceUploadLog,
+  type NssEvent,
+  type StudentRosterEntry,
+  type StudentSummaryDoc,
+  type UploadBatchDoc,
 } from '../../../shared/types';
 import {
   buildAttendanceDocId,
@@ -91,6 +92,13 @@ export async function processSingleUploadBatch(
   }
 
   const nssEvent = eventSnap.data() as NssEvent;
+  const effectiveSemesterId = (
+    nssEvent.semesterId ||
+    uploadJob.semesterId ||
+    DEFAULT_SEMESTER_ID
+  )
+    .trim()
+    .toLowerCase();
   const eligibleEventCount = semesterDoc?.eligibleEventCount ?? 0;
   const semesterName = semesterDoc?.semesterName ?? nssEvent.semester;
   const regNos = batchDoc.registrationNumbers;
@@ -107,7 +115,7 @@ export async function processSingleUploadBatch(
 
   try {
     const attendanceIds = regNos.map((r) => buildAttendanceDocId(uploadJob.eventId, r));
-    const summaryIds = regNos.map((r) => buildStudentSummaryDocId(uploadJob.semesterId, r));
+    const summaryIds = regNos.map((r) => buildStudentSummaryDocId(effectiveSemesterId, r));
 
     const [existingAttendance, existingSummaries, rosterMap] = await Promise.all([
       fetchDocsInChunks<AttendanceRecord>('attendance', attendanceIds),
@@ -122,7 +130,7 @@ export async function processSingleUploadBatch(
     for (const regNo of regNos) {
       const rosterEntry = rosterMap.get(regNo);
       // Strict semester isolation guard: never write attendance or summary for a student not in this semester's EXC roster
-      if (!isStudentInSemesterRoster(rosterEntry, uploadJob.semesterId)) {
+      if (!isStudentInSemesterRoster(rosterEntry, effectiveSemesterId)) {
         continue;
       }
 
@@ -136,7 +144,7 @@ export async function processSingleUploadBatch(
       const attendanceRecord: AttendanceRecord = {
         attendanceId,
         eventId: uploadJob.eventId,
-        semesterId: uploadJob.semesterId,
+        semesterId: effectiveSemesterId,
         eventNameSnapshot: nssEvent.eventName,
         eventDateSnapshot: nssEvent.eventDate,
         categorySnapshot: nssEvent.category || 'Community Service',
@@ -151,9 +159,9 @@ export async function processSingleUploadBatch(
       writeBatch.create(db.collection('attendance').doc(attendanceId), attendanceRecord);
 
       // 2) Atomically update materialized student summary doc for THIS semester ONLY (never modifies studentRoster!)
-      const summaryId = buildStudentSummaryDocId(uploadJob.semesterId, regNo);
+      const summaryId = buildStudentSummaryDocId(effectiveSemesterId, regNo);
       const prevSummary = existingSummaries.get(summaryId);
-      const semFac = rosterEntry?.semesterFaculties?.[uploadJob.semesterId];
+      const semFac = rosterEntry?.semesterFaculties?.[effectiveSemesterId];
 
       const nextEventsAttended = (prevSummary?.eventsAttended ?? 0) + 1;
       const nextTotalHours =
@@ -177,7 +185,7 @@ export async function processSingleUploadBatch(
           prevSummary?.facultyName || semFac?.facultyName || rosterEntry?.facultyName || '',
         department: prevSummary?.department ?? rosterEntry?.department ?? '',
         academicYear: prevSummary?.academicYear ?? rosterEntry?.academicYear ?? '',
-        semesterId: uploadJob.semesterId,
+        semesterId: effectiveSemesterId,
         semesterName,
         enrolledInRoster: true,
         isActive: rosterEntry ? rosterEntry.isActive !== false : true,

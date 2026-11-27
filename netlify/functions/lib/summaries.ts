@@ -15,9 +15,14 @@ import {
   normalizeRegistrationNumber,
 } from '../../../shared/validation';
 import { getAdminDb } from './firebaseAdmin';
+import { getAttendancePolicy } from './policy';
 import { getSemesterById, listSemesters, refreshSemesterEventCounts } from './semesters';
 
 const SAFE_BATCH_WRITE_LIMIT = 400;
+const EXC_ATTENDANCE_SYNC_DOC = 'settings/excAttendanceSync';
+const EXC_ATTENDANCE_SYNC_VERSION = 1;
+const reconciledSemestersInMemory = new Set<string>();
+const inFlightSemesterReconciles = new Map<string, Promise<void>>();
 
 /**
  * Authoritative check: determines whether a `studentRoster` entry is officially
@@ -347,6 +352,387 @@ export async function syncVerificationToStudentSummaries(params: {
 }
 
 /**
+ * Fetches EXC students strictly registered in the selected semester's `studentRoster`.
+ * NEVER counts event-attendance-only or cross-semester stray records.
+ */
+export async function fetchSemesterRegisteredStudents(semesterId: string): Promise<{
+  registeredRegNos: Set<string>;
+  verifiedStudentsCount: number;
+}> {
+  const db = getAdminDb();
+  const cleanSem = (semesterId || DEFAULT_SEMESTER_ID).trim();
+
+  if (cleanSem.toUpperCase() === 'ALL') {
+    const rosterSnap = await db
+      .collection('studentRoster')
+      .select('isActive', 'linkedUid')
+      .get();
+    const registeredRegNos = new Set<string>();
+    let verifiedStudentsCount = 0;
+    rosterSnap.docs.forEach((doc) => {
+      if (doc.get('isActive') === false) return;
+      registeredRegNos.add(normalizeRegistrationNumber(doc.id));
+      if (doc.get('linkedUid')) verifiedStudentsCount += 1;
+    });
+    return { registeredRegNos, verifiedStudentsCount };
+  }
+
+  const lowerSem = cleanSem.toLowerCase();
+
+  if (lowerSem === DEFAULT_SEMESTER_ID) {
+    const rosterSnap = await db
+      .collection('studentRoster')
+      .select('isActive', 'linkedUid', 'semesterId', 'semesterIds', 'semesterFaculties')
+      .get();
+    const registeredRegNos = new Set<string>();
+    let verifiedStudentsCount = 0;
+    rosterSnap.docs.forEach((doc) => {
+      const entry = doc.data() as StudentRosterEntry;
+      if (!isStudentInSemesterRoster(entry, DEFAULT_SEMESTER_ID)) return;
+      registeredRegNos.add(normalizeRegistrationNumber(doc.id));
+      if (entry.linkedUid) verifiedStudentsCount += 1;
+    });
+    return { registeredRegNos, verifiedStudentsCount };
+  }
+
+  // Non-Fall Semesters: strictly students registered in this semester's EXC roster
+  const [byArraySnap, byDirectSnap] = await Promise.all([
+    db
+      .collection('studentRoster')
+      .where('semesterIds', 'array-contains', lowerSem)
+      .select('isActive', 'linkedUid', 'semesterId', 'semesterIds', 'semesterFaculties')
+      .get(),
+    db
+      .collection('studentRoster')
+      .where('semesterId', '==', lowerSem)
+      .select('isActive', 'linkedUid', 'semesterId', 'semesterIds', 'semesterFaculties')
+      .get(),
+  ]);
+
+  const registeredRegNos = new Set<string>();
+  const verifiedRegNos = new Set<string>();
+
+  for (const doc of [...byArraySnap.docs, ...byDirectSnap.docs]) {
+    const entry = doc.data() as StudentRosterEntry;
+    if (!isStudentInSemesterRoster(entry, lowerSem)) continue;
+    const regNo = normalizeRegistrationNumber(doc.id);
+    registeredRegNos.add(regNo);
+    if (entry.linkedUid) verifiedRegNos.add(regNo);
+  }
+
+  return { registeredRegNos, verifiedStudentsCount: verifiedRegNos.size };
+}
+
+export interface SemesterExcReconcileResult {
+  semesterId: string;
+  registeredCount: number;
+  removedStrayAttendance: number;
+  removedStraySummaries: number;
+  updatedEvents: number;
+  updatedSummaries: number;
+}
+
+/**
+ * Reconciles a semester's `attendance`, `events.attendanceCount`, and `studentSummaries`
+ * strictly against that semester's registered EXC student roster (`studentRoster`):
+ * - Deletes any non-EXC or cross-semester stray `attendance` docs for this semester's events
+ *   (e.g., Fall students accidentally recorded into a Winter event before semester isolation).
+ * - Recalculates exact EXC-only `attendanceCount` & `totalHoursDistributed` on every event doc.
+ * - Deletes stray non-EXC `studentSummaries` docs and syncs valid EXC student counters.
+ * - Preserves 100% of valid EXC students' records in Fall Semester and every other semester.
+ */
+export async function reconcileSemesterExcAttendance(
+  semesterId: string,
+  policyOverride?: AttendancePolicyConfig
+): Promise<SemesterExcReconcileResult> {
+  const db = getAdminDb();
+  const cleanSem = (semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
+  const [policy, rosterScope, eventsSnap, semAttSnap, summariesSnap, semesterDoc] =
+    await Promise.all([
+      policyOverride ? Promise.resolve(policyOverride) : getAttendancePolicy(),
+      fetchSemesterRegisteredStudents(cleanSem),
+      db.collection('events').where('semesterId', '==', cleanSem).get(),
+      db.collection('attendance').where('semesterId', '==', cleanSem).get(),
+      db.collection('studentSummaries').where('semesterId', '==', cleanSem).get(),
+      getSemesterById(cleanSem),
+    ]);
+
+  const { registeredRegNos } = rosterScope;
+
+  // Extra safety rail: never delete Fall Semester records if roster query ever unexpectedly returned 0
+  if (cleanSem === DEFAULT_SEMESTER_ID && registeredRegNos.size === 0) {
+    return {
+      semesterId: cleanSem,
+      registeredCount: 0,
+      removedStrayAttendance: 0,
+      removedStraySummaries: 0,
+      updatedEvents: 0,
+      updatedSummaries: 0,
+    };
+  }
+
+  const eventIds = eventsSnap.docs.map((d) => d.id);
+  const attDocsById = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+  semAttSnap.docs.forEach((doc) => attDocsById.set(doc.id, doc));
+
+  // Also include any attendance docs attached to this semester's events even if semesterId drifted
+  for (const evtChunk of chunkArray(eventIds, 30)) {
+    const byEvtSnap = await db
+      .collection('attendance')
+      .where('eventId', 'in', evtChunk)
+      .get();
+    byEvtSnap.docs.forEach((doc) => attDocsById.set(doc.id, doc));
+  }
+
+  const strayAttDocs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+  const validEventStats = new Map<string, { count: number; hours: number }>();
+  const validStudentStats = new Map<string, { eventsAttended: number; totalCreditHours: number }>();
+
+  attDocsById.forEach((doc) => {
+    const rec = doc.data() as AttendanceRecord;
+    const regNo = normalizeRegistrationNumber(rec.registrationNumber || '');
+    if (!regNo || !registeredRegNos.has(regNo)) {
+      strayAttDocs.push(doc);
+      return;
+    }
+
+    if (rec.attendanceStatus === 'Present') {
+      const hrs = Number(rec.creditHoursSnapshot) || 0;
+      if (rec.eventId) {
+        const evtStat = validEventStats.get(rec.eventId) ?? { count: 0, hours: 0 };
+        evtStat.count += 1;
+        evtStat.hours += hrs;
+        validEventStats.set(rec.eventId, evtStat);
+      }
+
+      const stuStat = validStudentStats.get(regNo) ?? {
+        eventsAttended: 0,
+        totalCreditHours: 0,
+      };
+      stuStat.eventsAttended += 1;
+      stuStat.totalCreditHours += hrs;
+      validStudentStats.set(regNo, stuStat);
+    }
+  });
+
+  // 1. Delete stray non-EXC / cross-semester attendance records
+  for (const chunk of chunkArray(strayAttDocs, SAFE_BATCH_WRITE_LIMIT)) {
+    const batch = db.batch();
+    chunk.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
+  }
+
+  // 2. Sync exact EXC-only `attendanceCount` & `totalHoursDistributed` on every event doc
+  const now = new Date().toISOString();
+  const eventsToUpdate: Array<{
+    ref: FirebaseFirestore.DocumentReference;
+    count: number;
+    hours: number;
+  }> = [];
+
+  eventsSnap.docs.forEach((doc) => {
+    const evt = doc.data() as NssEvent;
+    const stat = validEventStats.get(doc.id) ?? { count: 0, hours: 0 };
+    const expectedCount = stat.count;
+    const expectedHours = Math.round(stat.hours * 100) / 100;
+    const currentCount = Number(evt.attendanceCount ?? 0);
+    const currentHours = Math.round(Number(evt.totalHoursDistributed ?? 0) * 100) / 100;
+
+    if (currentCount !== expectedCount || currentHours !== expectedHours) {
+      eventsToUpdate.push({
+        ref: doc.ref,
+        count: expectedCount,
+        hours: expectedHours,
+      });
+    }
+  });
+
+  for (const chunk of chunkArray(eventsToUpdate, SAFE_BATCH_WRITE_LIMIT)) {
+    const batch = db.batch();
+    chunk.forEach((item) => {
+      batch.set(
+        item.ref,
+        {
+          attendanceCount: item.count,
+          totalHoursDistributed: item.hours,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    });
+    await batch.commit();
+  }
+
+  // 3. Delete stray non-EXC summaries & synchronize valid EXC student summaries
+  const eligibleEventCount = semesterDoc?.eligibleEventCount ?? 0;
+  const straySummaryDocs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+  const summariesToUpdate: Array<{
+    ref: FirebaseFirestore.DocumentReference;
+    eventsAttended: number;
+    totalCreditHours: number;
+    eligibleEventCount: number;
+    attendancePercentage: number;
+  }> = [];
+
+  summariesSnap.docs.forEach((doc) => {
+    const s = doc.data() as StudentSummaryDoc;
+    const regNo = normalizeRegistrationNumber(s.registrationNumber || '');
+    if (!regNo || !registeredRegNos.has(regNo)) {
+      straySummaryDocs.push(doc);
+      return;
+    }
+
+    const stuStat = validStudentStats.get(regNo) ?? {
+      eventsAttended: 0,
+      totalCreditHours: 0,
+    };
+    const expectedAttended = stuStat.eventsAttended;
+    const expectedHours = Math.round(stuStat.totalCreditHours * 100) / 100;
+    const computed = computePercentageFromCounters({
+      eventsAttended: expectedAttended,
+      eligibleEventCount,
+      totalCreditHours: expectedHours,
+      policy,
+    });
+
+    if (
+      (s.eventsAttended ?? 0) !== expectedAttended ||
+      Math.round((s.totalCreditHours ?? 0) * 100) / 100 !== expectedHours ||
+      (s.eligibleEventCount ?? 0) !== eligibleEventCount ||
+      (s.attendancePercentage ?? 0) !== computed.attendancePercentage ||
+      s.enrolledInRoster !== true
+    ) {
+      summariesToUpdate.push({
+        ref: doc.ref,
+        eventsAttended: expectedAttended,
+        totalCreditHours: expectedHours,
+        eligibleEventCount,
+        attendancePercentage: computed.attendancePercentage,
+      });
+    }
+  });
+
+  for (const chunk of chunkArray(straySummaryDocs, SAFE_BATCH_WRITE_LIMIT)) {
+    const batch = db.batch();
+    chunk.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
+  }
+
+  for (const chunk of chunkArray(summariesToUpdate, SAFE_BATCH_WRITE_LIMIT)) {
+    const batch = db.batch();
+    chunk.forEach((item) => {
+      batch.set(
+        item.ref,
+        {
+          enrolledInRoster: true,
+          eventsAttended: item.eventsAttended,
+          totalCreditHours: item.totalCreditHours,
+          eligibleEventCount: item.eligibleEventCount,
+          attendancePercentage: item.attendancePercentage,
+          lastUpdated: now,
+        },
+        { merge: true }
+      );
+    });
+    await batch.commit();
+  }
+
+  if (
+    strayAttDocs.length > 0 ||
+    straySummaryDocs.length > 0 ||
+    eventsToUpdate.length > 0 ||
+    summariesToUpdate.length > 0
+  ) {
+    await invalidateDashboardCache(cleanSem);
+  }
+
+  return {
+    semesterId: cleanSem,
+    registeredCount: registeredRegNos.size,
+    removedStrayAttendance: strayAttDocs.length,
+    removedStraySummaries: straySummaryDocs.length,
+    updatedEvents: eventsToUpdate.length,
+    updatedSummaries: summariesToUpdate.length,
+  };
+}
+
+/**
+ * Fast, version-gated one-time EXC attendance reconciliation.
+ * Automatically repairs any historical non-EXC / cross-semester attendance pollution
+ * once per semester across all semesters, costing 0 reads after warm memoization
+ * and at most 1 settings doc read on cold starts.
+ */
+export async function ensureSemesterExcReconciled(semesterId?: string): Promise<void> {
+  const raw = (semesterId || 'all').trim();
+  const isAll = !raw || raw.toLowerCase() === 'all';
+  const cacheKey = isAll ? '__ALL__' : raw.toLowerCase();
+
+  if (reconciledSemestersInMemory.has(cacheKey)) {
+    return;
+  }
+
+  const existingPromise = inFlightSemesterReconciles.get(cacheKey);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const work = (async () => {
+    const db = getAdminDb();
+    const syncRef = db.doc(EXC_ATTENDANCE_SYNC_DOC);
+    const syncSnap = await syncRef.get();
+    const existingMap: Record<string, number> =
+      (syncSnap.exists
+        ? (syncSnap.get('reconciledSemesters') as Record<string, number> | undefined)
+        : undefined) ?? {};
+
+    let targetSemesters: string[];
+    if (isAll) {
+      const semesters = await listSemesters();
+      targetSemesters = Array.from(
+        new Set([
+          DEFAULT_SEMESTER_ID,
+          ...semesters.map((s) => (s.semesterId || '').trim().toLowerCase()).filter(Boolean),
+        ])
+      );
+    } else {
+      targetSemesters = [raw.toLowerCase()];
+    }
+
+    const pending = targetSemesters.filter(
+      (semId) => (existingMap[semId] ?? 0) < EXC_ATTENDANCE_SYNC_VERSION
+    );
+
+    if (pending.length > 0) {
+      const policy = await getAttendancePolicy();
+      const updatedMap: Record<string, number> = { ...existingMap };
+      for (const semId of pending) {
+        await reconcileSemesterExcAttendance(semId, policy);
+        updatedMap[semId] = EXC_ATTENDANCE_SYNC_VERSION;
+        reconciledSemestersInMemory.add(semId);
+      }
+
+      await syncRef.set(
+        {
+          version: EXC_ATTENDANCE_SYNC_VERSION,
+          reconciledSemesters: updatedMap,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    } else {
+      targetSemesters.forEach((semId) => reconciledSemestersInMemory.add(semId));
+    }
+
+    reconciledSemestersInMemory.add(cacheKey);
+  })().finally(() => {
+    inFlightSemesterReconciles.delete(cacheKey);
+  });
+
+  inFlightSemesterReconciles.set(cacheKey, work);
+  return work;
+}
+
+/**
  * Builds scalable Admin Dashboard metrics WITHOUT scanning the `attendance` collection!
  * Uses:
  * - Firestore `.count()` aggregations on `studentRoster`
@@ -365,8 +751,11 @@ export async function computeAdminDashboardData(params: {
   const { semesterId, policy, dateFrom, dateTo } = params;
   const isFilteredByDate = Boolean(dateFrom || dateTo);
 
+  // Ensure any legacy non-EXC / cross-semester attendance pollution is reconciled once
+  await ensureSemesterExcReconciled(semesterId);
+
   // Use short-lived cached stats doc when no date filter is applied and not force-refreshing
-  const DASHBOARD_CACHE_VERSION = 3;
+  const DASHBOARD_CACHE_VERSION = 4;
   if (!isFilteredByDate && !params.forceRefresh) {
     const cacheSnap = await db.collection('dashboardStats').doc(semesterId).get();
     if (cacheSnap.exists) {
@@ -382,75 +771,12 @@ export async function computeAdminDashboardData(params: {
     }
   }
 
-  // Fetch EXC students strictly registered in the selected semester (NEVER event-attendance-only records!)
-  const fetchSemesterRegisteredStudents = async (): Promise<{
-    registeredRegNos: Set<string>;
-    verifiedStudentsCount: number;
-  }> => {
-    if (semesterId === 'ALL') {
-      const rosterSnap = await db
-        .collection('studentRoster')
-        .select('isActive', 'linkedUid')
-        .get();
-      const registeredRegNos = new Set<string>();
-      let verifiedStudentsCount = 0;
-      rosterSnap.docs.forEach((doc) => {
-        if (doc.get('isActive') === false) return;
-        registeredRegNos.add(doc.id);
-        if (doc.get('linkedUid')) verifiedStudentsCount += 1;
-      });
-      return { registeredRegNos, verifiedStudentsCount };
-    }
-
-    if (semesterId === DEFAULT_SEMESTER_ID) {
-      const rosterSnap = await db
-        .collection('studentRoster')
-        .select('isActive', 'linkedUid', 'semesterId', 'semesterIds', 'semesterFaculties')
-        .get();
-      const registeredRegNos = new Set<string>();
-      let verifiedStudentsCount = 0;
-      rosterSnap.docs.forEach((doc) => {
-        const entry = doc.data() as StudentRosterEntry;
-        if (!isStudentInSemesterRoster(entry, DEFAULT_SEMESTER_ID)) return;
-        registeredRegNos.add(doc.id);
-        if (entry.linkedUid) verifiedStudentsCount += 1;
-      });
-      return { registeredRegNos, verifiedStudentsCount };
-    }
-
-    // Non-Fall Semesters: strictly students registered in this semester's EXC roster
-    const [byArraySnap, byDirectSnap] = await Promise.all([
-      db
-        .collection('studentRoster')
-        .where('semesterIds', 'array-contains', semesterId)
-        .select('isActive', 'linkedUid', 'semesterId', 'semesterIds', 'semesterFaculties')
-        .get(),
-      db
-        .collection('studentRoster')
-        .where('semesterId', '==', semesterId)
-        .select('isActive', 'linkedUid', 'semesterId', 'semesterIds', 'semesterFaculties')
-        .get(),
-    ]);
-
-    const registeredRegNos = new Set<string>();
-    const verifiedRegNos = new Set<string>();
-
-    for (const doc of [...byArraySnap.docs, ...byDirectSnap.docs]) {
-      const entry = doc.data() as StudentRosterEntry;
-      if (!isStudentInSemesterRoster(entry, semesterId)) continue;
-      registeredRegNos.add(doc.id);
-      if (entry.linkedUid) verifiedRegNos.add(doc.id);
-    }
-
-    return { registeredRegNos, verifiedStudentsCount: verifiedRegNos.size };
-  };
-
   const targetSummarySemesterId =
     semesterId === 'ALL' ? policy.activeSemesterId : semesterId;
 
   const [semesters, rosterScope, eventsSnap, uploadsSnap, summariesSnap] = await Promise.all([
     listSemesters(),
-    fetchSemesterRegisteredStudents(),
+    fetchSemesterRegisteredStudents(semesterId),
     semesterId === 'ALL'
       ? db.collection('events').get()
       : db.collection('events').where('semesterId', '==', semesterId).get(),
@@ -502,7 +828,9 @@ export async function computeAdminDashboardData(params: {
   let excAttendanceRecordsCount = 0;
 
   summariesSnap.docs.forEach((doc) => {
-    const regNo = (doc.get('registrationNumber') as string | undefined) || '';
+    const regNo = normalizeRegistrationNumber(
+      (doc.get('registrationNumber') as string | undefined) || ''
+    );
     if (!regNo || !registeredRegNos.has(regNo)) return;
     const hrs = Math.round((Number(doc.get('totalCreditHours')) || 0) * 100) / 100;
     const attended = Number(doc.get('eventsAttended')) || 0;
@@ -525,7 +853,9 @@ export async function computeAdminDashboardData(params: {
           .select('eventId', 'registrationNumber')
           .get();
         attSnap.docs.forEach((doc) => {
-          const regNo = (doc.get('registrationNumber') as string | undefined) || '';
+          const regNo = normalizeRegistrationNumber(
+            (doc.get('registrationNumber') as string | undefined) || ''
+          );
           const evtId = (doc.get('eventId') as string | undefined) || '';
           if (!evtId || !registeredRegNos.has(regNo)) return;
           excCountByEventId.set(evtId, (excCountByEventId.get(evtId) ?? 0) + 1);

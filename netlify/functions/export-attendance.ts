@@ -13,7 +13,10 @@ import { getAdminDb } from './lib/firebaseAdmin';
 import { excelResponse, handleError, HttpError, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
 import { getSemesterById } from './lib/semesters';
-import { isStudentInSemesterRoster } from './lib/summaries';
+import {
+  ensureSemesterExcReconciled,
+  isStudentInSemesterRoster,
+} from './lib/summaries';
 
 type ExportType = 'complete' | 'event-wise' | 'student-wise' | 'credit-summary';
 
@@ -72,6 +75,8 @@ export const handler: Handler = async (event) => {
 
     const db = getAdminDb();
     const dateTag = new Date().toISOString().slice(0, 10);
+
+    await ensureSemesterExcReconciled(semesterIdParam);
 
     await recordAuditLog({
       action: 'REPORT_EXPORTED',
@@ -260,39 +265,70 @@ export const handler: Handler = async (event) => {
       attQuery.get(),
       db
         .collection('studentRoster')
-        .select('studentName', 'programme', 'department', 'facultyId', 'facultyName')
+        .select(
+          'studentName',
+          'programme',
+          'department',
+          'facultyId',
+          'facultyName',
+          'semesterId',
+          'semesterIds',
+          'semesterFaculties',
+          'isActive'
+        )
         .get(),
     ]);
 
-    const rosterMetaByRegNo = new Map<
-      string,
-      {
-        studentName: string;
-        programme: string;
-        department: string;
-        facultyId: string;
-        facultyName: string;
-      }
-    >();
+    const rosterEntryByRegNo = new Map<string, StudentRosterEntry>();
     rosterSnap.docs.forEach((doc) => {
-      rosterMetaByRegNo.set(doc.id, {
-        studentName: (doc.get('studentName') as string | undefined) ?? '',
-        programme: (doc.get('programme') as string | undefined) ?? '',
-        department: (doc.get('department') as string | undefined) ?? '',
-        facultyId: (doc.get('facultyId') as string | undefined) ?? '',
-        facultyName: (doc.get('facultyName') as string | undefined) ?? '',
+      rosterEntryByRegNo.set(doc.id, {
+        ...(doc.data() as StudentRosterEntry),
+        registrationNumber: doc.id,
       });
     });
 
-    let records: AttendanceRecord[] = attSnap.docs.map((doc) => ({
-      ...(doc.data() as AttendanceRecord),
-      attendanceId: doc.id,
-    }));
+    const getSemesterFacultyForRecord = (
+      entry: StudentRosterEntry | undefined,
+      recSemId: string
+    ) => {
+      if (!entry) return { facultyId: '', facultyName: '' };
+      const semFac = entry.semesterFaculties?.[recSemId];
+      if (semFac) return semFac;
+      if (recSemId === DEFAULT_SEMESTER_ID || entry.semesterId === recSemId) {
+        return { facultyId: entry.facultyId ?? '', facultyName: entry.facultyName ?? '' };
+      }
+      return { facultyId: '', facultyName: '' };
+    };
+
+    let records: AttendanceRecord[] = attSnap.docs
+      .map((doc) => ({
+        ...(doc.data() as AttendanceRecord),
+        attendanceId: doc.id,
+      }))
+      .filter((r) => {
+        const recSemId = (
+          r.semesterId ||
+          (semesterIdParam !== 'all' ? semesterIdParam : DEFAULT_SEMESTER_ID)
+        )
+          .trim()
+          .toLowerCase();
+        return isStudentInSemesterRoster(rosterEntryByRegNo.get(r.registrationNumber), recSemId);
+      });
 
     if (facultyIdParam && facultyIdParam !== 'all') {
-      records = records.filter(
-        (r) => rosterMetaByRegNo.get(r.registrationNumber)?.facultyId === facultyIdParam
-      );
+      records = records.filter((r) => {
+        const recSemId = (
+          r.semesterId ||
+          (semesterIdParam !== 'all' ? semesterIdParam : DEFAULT_SEMESTER_ID)
+        )
+          .trim()
+          .toLowerCase();
+        const fac = getSemesterFacultyForRecord(
+          rosterEntryByRegNo.get(r.registrationNumber),
+          recSemId
+        );
+        return fac.facultyId === facultyIdParam;
+      });
     }
     if (dateFrom) {
       records = records.filter((r) => !r.eventDateSnapshot || r.eventDateSnapshot >= dateFrom);
@@ -324,14 +360,21 @@ export const handler: Handler = async (event) => {
         'Uploaded At',
       ],
       records.map((r, idx) => {
-        const meta = rosterMetaByRegNo.get(r.registrationNumber);
+        const entry = rosterEntryByRegNo.get(r.registrationNumber);
+        const recSemId = (
+          r.semesterId ||
+          (semesterIdParam !== 'all' ? semesterIdParam : DEFAULT_SEMESTER_ID)
+        )
+          .trim()
+          .toLowerCase();
+        const fac = getSemesterFacultyForRecord(entry, recSemId);
         return [
           idx + 1,
-          meta?.programme ?? '',
+          entry?.programme ?? '',
           r.registrationNumber,
-          meta?.studentName ?? '',
-          meta?.department ?? '',
-          meta?.facultyName ?? '',
+          entry?.studentName ?? '',
+          entry?.department ?? '',
+          fac.facultyName,
           r.eventNameSnapshot,
           r.eventDateSnapshot,
           r.semesterSnapshot,

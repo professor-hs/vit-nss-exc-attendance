@@ -174,4 +174,46 @@ describe('Strict Semester Roster Isolation', () => {
     expect(isStudentInSemesterRoster(winterOnlyStudent, 'winter_2025_26')).toBe(true);
     expect(isStudentInSemesterRoster(winterOnlyStudent, 'fall_2026_27')).toBe(false);
   });
+
+  it('counts ONLY the 3 Winter EXC attendees out of 186 mixed attendees (155 Fall + 28 non-EXC + 3 Winter EXC)', () => {
+    const roster = new Map<string, StudentRosterEntry>();
+
+    // 14 Winter EXC students
+    for (let i = 1; i <= 14; i += 1) {
+      const regNo = `25WIN${String(i).padStart(4, '0')}`;
+      roster.set(regNo, {
+        ...winterOnlyStudent,
+        registrationNumber: regNo,
+      });
+    }
+
+    // 155 Fall-only EXC students
+    for (let i = 1; i <= 155; i += 1) {
+      const regNo = `24FAL${String(i).padStart(4, '0')}`;
+      roster.set(regNo, {
+        ...legacyFallStudent,
+        registrationNumber: regNo,
+      });
+    }
+
+    // 186 event attendees: 3 Winter EXC + 155 Fall EXC + 28 non-EXC volunteers
+    const submittedAttendees = [
+      '25WIN0001',
+      '25WIN0002',
+      '25WIN0003',
+      ...Array.from({ length: 155 }, (_, i) => `24FAL${String(i + 1).padStart(4, '0')}`),
+      ...Array.from({ length: 28 }, (_, i) => `23NON${String(i + 1).padStart(4, '0')}`),
+    ];
+
+    const winterMatched = submittedAttendees.filter((regNo) =>
+      isStudentInSemesterRoster(roster.get(regNo), 'winter_2025_26')
+    );
+    const fallMatched = submittedAttendees.filter((regNo) =>
+      isStudentInSemesterRoster(roster.get(regNo), 'fall_2026_27')
+    );
+
+    expect(submittedAttendees).toHaveLength(186);
+    expect(winterMatched).toEqual(['25WIN0001', '25WIN0002', '25WIN0003']);
+    expect(fallMatched).toHaveLength(155);
+  });
 });

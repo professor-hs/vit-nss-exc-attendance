@@ -232,7 +232,12 @@ export function ManageEventsPage() {
                     <th className="px-5 py-3">Date</th>
                     <th className="px-5 py-3">Category &amp; Venue</th>
                     <th className="px-5 py-3 text-right">EXC Hours</th>
-                    <th className="px-5 py-3 text-right">Attended</th>
+                    <th
+                      className="px-5 py-3 text-right"
+                      title="Only EXC students registered in this semester are counted"
+                    >
+                      EXC Attended
+                    </th>
                     <th className="px-5 py-3">Status</th>
                     <th className="px-5 py-3 text-right">Actions</th>
                   </tr>

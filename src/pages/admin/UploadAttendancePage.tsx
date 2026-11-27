@@ -380,10 +380,10 @@ export function UploadAttendancePage() {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {[
                 { label: 'Submitted', val: activeJob.totalSubmitted, tone: 'text-ink' },
-                { label: 'Uploaded', val: activeJob.totalAccepted, tone: 'text-forest' },
-                { label: 'Existing', val: activeJob.alreadyExistingCount, tone: 'text-muted' },
+                { label: 'EXC Recorded', val: activeJob.totalAccepted, tone: 'text-forest' },
+                { label: 'Already Marked', val: activeJob.alreadyExistingCount, tone: 'text-muted' },
                 {
-                  label: 'Invalid / Unknown',
+                  label: 'Non-EXC / Invalid',
                   val: activeJob.invalidCount + activeJob.notInRosterCount,
                   tone: 'text-danger',
                 },
@@ -505,7 +505,7 @@ export function UploadAttendancePage() {
                     <div className="mt-1 flex items-center gap-2">
                       <EventStatusBadge status={selectedEvent.status} />
                       <span className="text-xs text-muted">
-                        {(selectedEvent.attendanceCount ?? 0).toLocaleString()} marked
+                        {(selectedEvent.attendanceCount ?? 0).toLocaleString()} EXC marked
                       </span>
                     </div>
                   </div>
@@ -659,20 +659,21 @@ export function UploadAttendancePage() {
                     Upload Validation Preview · {preview.semesterName}
                   </h2>
                   <p className="mt-0.5 text-xs text-subtle">
-                    Validated strictly against the <strong>{preview.semesterName}</strong> EXC
-                    student roster. Will write across <strong>{preview.estimatedBatches}</strong>{' '}
-                    safe atomic batch(es) of up to {preview.batchSize} students each.
+                    Only EXC students registered in <strong>{preview.semesterName}</strong> are
+                    counted and recorded. Non-EXC attendees or students from other semesters are
+                    automatically excluded. Will write across{' '}
+                    <strong>{preview.estimatedBatches}</strong> safe atomic batch(es).
                   </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                   {[
                     { label: 'Submitted', val: preview.totalSubmitted, tone: 'text-ink' },
-                    { label: 'Valid', val: preview.validCount, tone: 'text-forest' },
+                    { label: 'EXC Matched', val: preview.validCount, tone: 'text-forest' },
                     { label: 'Duplicates', val: preview.duplicateCount, tone: 'text-warning' },
                     { label: 'Invalid', val: preview.invalidCount, tone: 'text-danger' },
-                    { label: 'Unknown', val: preview.notInRosterCount, tone: 'text-danger' },
-                    { label: 'Existing', val: preview.alreadyMarkedCount, tone: 'text-muted' },
+                    { label: 'Non-EXC / Other Sem', val: preview.notInRosterCount, tone: 'text-danger' },
+                    { label: 'Already Marked', val: preview.alreadyMarkedCount, tone: 'text-muted' },
                   ].map((s) => (
                     <div key={s.label} className="rounded-lg border border-line bg-canvas p-3">
                       <p className="text-[11px] text-subtle">{s.label}</p>

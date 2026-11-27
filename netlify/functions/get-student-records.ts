@@ -16,7 +16,11 @@ import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, jsonResponse, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
 import { getSemesterById } from './lib/semesters';
-import { fetchDocsInChunks, isStudentInSemesterRoster } from './lib/summaries';
+import {
+  ensureSemesterExcReconciled,
+  fetchDocsInChunks,
+  isStudentInSemesterRoster,
+} from './lib/summaries';
 
 /**
  * Scalable, cursor-paginated Admin Student Records endpoint.
@@ -47,6 +51,7 @@ export const handler: Handler = async (event) => {
     const cursorValues = decodeCursor(event.queryStringParameters?.cursor);
 
     const db = getAdminDb();
+    await ensureSemesterExcReconciled(semesterId);
     const semesterDoc = await getSemesterById(semesterId);
     const eligibleEventCount = semesterDoc?.eligibleEventCount ?? 0;
 
