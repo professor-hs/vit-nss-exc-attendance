@@ -139,7 +139,7 @@ export function AdminDashboardPage() {
               <StatCard
                 label="Total Registered Students"
                 value={data.stats.totalRegisteredStudents.toLocaleString()}
-                helperText={`${data.stats.verifiedStudentsCount.toLocaleString()} verified accounts`}
+                helperText={`${data.stats.verifiedStudentsCount.toLocaleString()} verified · ${data.semesterName}`}
               />
               <StatCard
                 label="Published Eligible Events"

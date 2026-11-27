@@ -1,12 +1,13 @@
 import { computePercentageFromCounters } from '../../../shared/attendancePolicy';
-import type {
-  AdminDashboardData,
-  AttendancePolicyConfig,
-  AttendanceRecord,
-  AttendanceUploadLog,
-  NssEvent,
-  StudentRosterEntry,
-  StudentSummaryDoc,
+import {
+  DEFAULT_SEMESTER_ID,
+  type AdminDashboardData,
+  type AttendancePolicyConfig,
+  type AttendanceRecord,
+  type AttendanceUploadLog,
+  type NssEvent,
+  type StudentRosterEntry,
+  type StudentSummaryDoc,
 } from '../../../shared/types';
 import {
   buildStudentSummaryDocId,
@@ -329,34 +330,107 @@ export async function computeAdminDashboardData(params: {
   const isFilteredByDate = Boolean(dateFrom || dateTo);
 
   // Use short-lived cached stats doc when no date filter is applied and not force-refreshing
+  const DASHBOARD_CACHE_VERSION = 2;
   if (!isFilteredByDate && !params.forceRefresh) {
     const cacheSnap = await db.collection('dashboardStats').doc(semesterId).get();
     if (cacheSnap.exists) {
-      const cached = cacheSnap.data() as AdminDashboardData;
+      const cached = cacheSnap.data() as AdminDashboardData & { cacheVersion?: number };
       const ageMs = Date.now() - new Date(cached.cachedAt || 0).getTime();
-      if (Number.isFinite(ageMs) && ageMs < 60_000) {
+      if (
+        cached.cacheVersion === DASHBOARD_CACHE_VERSION &&
+        Number.isFinite(ageMs) &&
+        ageMs < 60_000
+      ) {
         return cached;
       }
     }
   }
 
-  const [semesters, totalStudentsSnap, verifiedStudentsSnap, eventsSnap, uploadsSnap] =
-    await Promise.all([
-      listSemesters(),
-      db.collection('studentRoster').where('isActive', '==', true).count().get(),
-      db.collection('studentRoster').where('linkedUid', '!=', null).count().get(),
-      semesterId === 'ALL'
-        ? db.collection('events').get()
-        : db.collection('events').where('semesterId', '==', semesterId).get(),
-      semesterId === 'ALL'
-        ? db.collection('attendanceUploads').orderBy('timestamp', 'desc').limit(10).get()
-        : db
-            .collection('attendanceUploads')
-            .where('semesterId', '==', semesterId)
-            .orderBy('timestamp', 'desc')
-            .limit(10)
-            .get(),
+  // Compute semester-scoped registered & verified student counts
+  const countStudentsForSemester = async (): Promise<{
+    totalRegisteredStudents: number;
+    verifiedStudentsCount: number;
+  }> => {
+    if (semesterId === 'ALL') {
+      const [allActiveSnap, allVerifiedSnap] = await Promise.all([
+        db.collection('studentRoster').where('isActive', '==', true).count().get(),
+        db.collection('studentRoster').where('linkedUid', '!=', null).count().get(),
+      ]);
+      return {
+        totalRegisteredStudents: allActiveSnap.data().count,
+        verifiedStudentsCount: allVerifiedSnap.data().count,
+      };
+    }
+
+    if (semesterId === DEFAULT_SEMESTER_ID) {
+      const [allActiveSnap, otherSemOnlySnap, fallVerifiedSnap] = await Promise.all([
+        db.collection('studentRoster').where('isActive', '==', true).count().get(),
+        db
+          .collection('studentRoster')
+          .where('semesterId', '!=', DEFAULT_SEMESTER_ID)
+          .count()
+          .get()
+          .catch(() => null),
+        db
+          .collection('studentSummaries')
+          .where('semesterId', '==', DEFAULT_SEMESTER_ID)
+          .where('isVerified', '==', true)
+          .count()
+          .get()
+          .catch(() => null),
+      ]);
+
+      const totalRegisteredStudents = Math.max(
+        0,
+        allActiveSnap.data().count - (otherSemOnlySnap?.data().count ?? 0)
+      );
+
+      let verifiedStudentsCount = fallVerifiedSnap?.data().count ?? 0;
+      if (fallVerifiedSnap === null) {
+        const fallbackVerified = await db
+          .collection('studentRoster')
+          .where('linkedUid', '!=', null)
+          .count()
+          .get();
+        verifiedStudentsCount = Math.min(totalRegisteredStudents, fallbackVerified.data().count);
+      }
+
+      return { totalRegisteredStudents, verifiedStudentsCount };
+    }
+
+    // Non-Fall Semesters: count strictly from `studentSummaries` enrolled in this semester
+    const [semTotalSnap, semVerifiedSnap] = await Promise.all([
+      db.collection('studentSummaries').where('semesterId', '==', semesterId).count().get(),
+      db
+        .collection('studentSummaries')
+        .where('semesterId', '==', semesterId)
+        .where('isVerified', '==', true)
+        .count()
+        .get()
+        .catch(() => null),
     ]);
+
+    return {
+      totalRegisteredStudents: semTotalSnap.data().count,
+      verifiedStudentsCount: semVerifiedSnap?.data().count ?? 0,
+    };
+  };
+
+  const [semesters, studentCounts, eventsSnap, uploadsSnap] = await Promise.all([
+    listSemesters(),
+    countStudentsForSemester(),
+    semesterId === 'ALL'
+      ? db.collection('events').get()
+      : db.collection('events').where('semesterId', '==', semesterId).get(),
+    semesterId === 'ALL'
+      ? db.collection('attendanceUploads').orderBy('timestamp', 'desc').limit(10).get()
+      : db
+          .collection('attendanceUploads')
+          .where('semesterId', '==', semesterId)
+          .orderBy('timestamp', 'desc')
+          .limit(10)
+          .get(),
+  ]);
 
   let events: NssEvent[] = eventsSnap.docs.map((doc) => ({
     ...(doc.data() as NssEvent),
@@ -417,7 +491,8 @@ export async function computeAdminDashboardData(params: {
   const activeSemesterId =
     semesterId === 'ALL' ? policy.activeSemesterId : semesterId;
 
-  const totalRegisteredStudents = totalStudentsSnap.data().count;
+  const totalRegisteredStudents = studentCounts.totalRegisteredStudents;
+  const verifiedStudentsCount = studentCounts.verifiedStudentsCount;
   let attendanceDistribution = [
     { bucket: '0 hrs', count: totalRegisteredStudents },
     { bucket: '1–5 hrs', count: 0 },
@@ -479,7 +554,7 @@ export async function computeAdminDashboardData(params: {
     semesterName,
     stats: {
       totalRegisteredStudents,
-      verifiedStudentsCount: verifiedStudentsSnap.data().count,
+      verifiedStudentsCount,
       totalEventsConducted: eligibleEvents.length,
       totalEventsAll: events.length,
       totalAttendanceEntries,
@@ -495,7 +570,10 @@ export async function computeAdminDashboardData(params: {
   };
 
   if (!isFilteredByDate) {
-    await db.collection('dashboardStats').doc(semesterId).set(dashboard);
+    await db
+      .collection('dashboardStats')
+      .doc(semesterId)
+      .set({ ...dashboard, cacheVersion: DASHBOARD_CACHE_VERSION });
   }
 
   return dashboard;
