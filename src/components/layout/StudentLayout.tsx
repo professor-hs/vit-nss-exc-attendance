@@ -12,7 +12,7 @@ export function StudentLayout({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <Link to="/dashboard" className="min-w-0 focus-visible:outline-none">
-            <BrandLogo size="sm" subtitle="Fall Semester 2026–27 · Student Portal" />
+            <BrandLogo size="sm" subtitle="VIT Vellore · Student Portal" />
           </Link>
 
           <div className="flex items-center gap-2 sm:gap-3">

@@ -3,7 +3,7 @@ import { decodeCursor, encodeCursor } from '../netlify/functions/lib/cursor';
 import { buildFacultyId } from '../netlify/functions/lib/faculties';
 import { csvResponse, handleError, HttpError, jsonResponse } from '../netlify/functions/lib/http';
 import { enforceRateLimit } from '../netlify/functions/lib/rateLimit';
-import { hasAdminPermission, isValidAdminRole } from '../shared/roles';
+import { hasAdminPermission, hasEditAccess, isValidAdminRole } from '../shared/roles';
 import { DEFAULT_FACULTIES } from '../shared/types';
 import { buildAttendanceDocId, chunkArray } from '../shared/validation';
 
@@ -83,10 +83,18 @@ describe('2,000+ Student Bulk Attendance Idempotency & Batch Sizing', () => {
 describe('Granular Administrator Role Separation (RBAC)', () => {
   it('enforces least-privilege permissions across all 5 admin roles', () => {
     expect(isValidAdminRole('super_admin')).toBe(true);
+    expect(isValidAdminRole('editor')).toBe(true);
     expect(isValidAdminRole('read_only_admin')).toBe(true);
     expect(isValidAdminRole('student')).toBe(false);
 
     expect(hasAdminPermission('super_admin', 'manage_settings')).toBe(true);
+    expect(hasAdminPermission('editor', 'manage_events')).toBe(true);
+    expect(hasAdminPermission('editor', 'import_roster')).toBe(true);
+    expect(hasAdminPermission('editor', 'manage_semesters')).toBe(true);
+    expect(hasAdminPermission('editor', 'manage_settings')).toBe(false);
+    expect(hasEditAccess('super_admin')).toBe(true);
+    expect(hasEditAccess('editor')).toBe(true);
+    expect(hasEditAccess('read_only_admin')).toBe(false);
     expect(hasAdminPermission('nss_admin', 'manage_events')).toBe(true);
     expect(hasAdminPermission('nss_admin', 'manage_settings')).toBe(false);
     expect(hasAdminPermission('faculty_coordinator', 'upload_attendance')).toBe(true);

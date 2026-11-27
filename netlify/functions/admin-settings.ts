@@ -1,10 +1,16 @@
 import type { Handler } from '@netlify/functions';
+import { ADMIN_ROLE_LABELS, type AdminRole } from '../../shared/roles';
 import type {
   AttendancePolicyConfig,
   AuditLogEntry,
   EventStatus,
 } from '../../shared/types';
 import { EVENT_STATUSES } from '../../shared/validation';
+import {
+  listAdminAccessEntries,
+  removeAdminAccess,
+  upsertAdminAccess,
+} from './lib/adminAccess';
 import { recordAuditLog } from './lib/audit';
 import { authenticateRequest } from './lib/authMiddleware';
 import { decodeCursor, encodeCursor } from './lib/cursor';
@@ -22,6 +28,18 @@ import {
   invalidateDashboardCache,
   recalculateSemesterSummaries,
 } from './lib/summaries';
+
+interface AdminSettingsPostBody extends Partial<AttendancePolicyConfig> {
+  action?:
+    | 'update_policy'
+    | 'recalculate_summaries'
+    | 'save_access'
+    | 'remove_access';
+  semesterId?: string;
+  email?: string;
+  displayName?: string;
+  adminRole?: AdminRole;
+}
 
 export const handler: Handler = async (event) => {
   try {
@@ -47,11 +65,12 @@ export const handler: Handler = async (event) => {
         logsQuery = logsQuery.startAfter(cursorValues[0]);
       }
 
-      const [policy, semesters, logsSnap, logsCountSnap] = await Promise.all([
+      const [policy, semesters, logsSnap, logsCountSnap, adminAccess] = await Promise.all([
         getAttendancePolicy(),
         listSemesters(),
         logsQuery.limit(pageSize + 1).get(),
         db.collection('auditLogs').count().get(),
+        listAdminAccessEntries(),
       ]);
 
       const hasMoreLogs = logsSnap.docs.length > pageSize;
@@ -66,33 +85,90 @@ export const handler: Handler = async (event) => {
       const nextLogsCursor =
         hasMoreLogs && lastLog ? encodeCursor([lastLog.timestamp]) : null;
 
-      const allowlistCount = (process.env.ADMIN_ALLOWLIST ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean).length;
-
       return jsonResponse(200, {
         policy,
         semesters,
+        adminAccess,
         auditLogs,
         totalAuditLogs: logsCountSnap.data().count,
         nextLogsCursor,
         hasMoreLogs,
         securityInfo: {
           adminEmail: authCtx.email,
-          allowlistCount,
-          authMode: 'Firebase ID Token + Custom Claims / Server ADMIN_ALLOWLIST',
+          allowlistCount: adminAccess.length,
+          authMode: 'Firebase ID Token + Server Access Control List',
         },
       });
     }
 
-    const body = parseJsonBody<
-      Partial<AttendancePolicyConfig> & { action?: 'update_policy' | 'recalculate_summaries'; semesterId?: string }
-    >(event);
+    const body = parseJsonBody<AdminSettingsPostBody>(event);
+
+    // -------------------------------------------------------------------------
+    // Action 1: Add or Update Admin / Editor / Edit Access
+    // -------------------------------------------------------------------------
+    if (body.action === 'save_access') {
+      const email = String(body.email ?? '').trim();
+      const displayName = body.displayName !== undefined ? String(body.displayName) : undefined;
+      const adminRole = body.adminRole as AdminRole;
+
+      const { entry, entries, isNew } = await upsertAdminAccess({
+        email,
+        displayName,
+        adminRole,
+        performedByUid: authCtx.uid,
+        performedByEmail: authCtx.email,
+      });
+
+      const roleLabel = ADMIN_ROLE_LABELS[entry.adminRole] ?? entry.adminRole;
+      await recordAuditLog({
+        action: isNew ? 'ADMIN_ACCESS_ADDED' : 'ADMIN_ACCESS_UPDATED',
+        performedBy: authCtx.uid,
+        performedByEmail: authCtx.email,
+        description: isNew
+          ? `Granted ${roleLabel} access to ${entry.email}.`
+          : `Updated access for ${entry.email} to ${roleLabel}.`,
+        affectedRecords: 1,
+      });
+
+      return jsonResponse(200, {
+        entry,
+        adminAccess: entries,
+        message: isNew
+          ? `Granted ${roleLabel} access to ${entry.email}.`
+          : `Updated ${entry.email} to ${roleLabel}.`,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Action 2: Remove Admin / Editor Access
+    // -------------------------------------------------------------------------
+    if (body.action === 'remove_access') {
+      const email = String(body.email ?? '').trim();
+      const { entries } = await removeAdminAccess({
+        email,
+        performedByUid: authCtx.uid,
+        performedByEmail: authCtx.email,
+      });
+
+      await recordAuditLog({
+        action: 'ADMIN_ACCESS_REMOVED',
+        performedBy: authCtx.uid,
+        performedByEmail: authCtx.email,
+        description: `Revoked administrator/editor access for ${email.toLowerCase()}.`,
+        affectedRecords: 1,
+      });
+
+      return jsonResponse(200, {
+        adminAccess: entries,
+        message: `Removed admin/editor access for ${email.toLowerCase()}.`,
+      });
+    }
 
     const current = await getAttendancePolicy();
 
-    // Explicit summary reconciliation tool for admins
+    // -------------------------------------------------------------------------
+    // Action 3: Explicit summary reconciliation tool for admins
+    // -------------------------------------------------------------------------
     if (body.action === 'recalculate_summaries') {
       const targetSemesterId = (body.semesterId || current.activeSemesterId).trim().toLowerCase();
       const recalc = await recalculateSemesterSummaries(targetSemesterId, current);
@@ -113,6 +189,9 @@ export const handler: Handler = async (event) => {
       });
     }
 
+    // -------------------------------------------------------------------------
+    // Action 4: Update Attendance Policy
+    // -------------------------------------------------------------------------
     const eligibleStatuses = Array.isArray(body.eligibleStatuses)
       ? body.eligibleStatuses.filter((s): s is EventStatus =>
           EVENT_STATUSES.includes(s as EventStatus)
@@ -146,7 +225,6 @@ export const handler: Handler = async (event) => {
       authCtx.uid
     );
 
-    // Recalculate active semester studentSummaries to keep percentages consistent with new policy
     const recalc = await recalculateSemesterSummaries(nextPolicy.activeSemesterId, nextPolicy);
     await invalidateDashboardCache(nextPolicy.activeSemesterId);
 

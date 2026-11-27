@@ -200,6 +200,16 @@ export interface StudentSummaryDoc {
   lastUpdated: string;
 }
 
+export interface AdminAccessEntry {
+  email: string;
+  displayName?: string;
+  adminRole: AdminRole;
+  source: 'managed' | 'env';
+  isActive: boolean;
+  updatedAt?: string;
+  updatedByEmail?: string;
+}
+
 export interface AuditLogEntry {
   logId: string;
   action:
@@ -219,7 +229,10 @@ export interface AuditLogEntry {
     | 'ROSTER_IMPORTED'
     | 'REPORT_EXPORTED'
     | 'POLICY_UPDATED'
-    | 'SUMMARIES_RECALCULATED';
+    | 'SUMMARIES_RECALCULATED'
+    | 'ADMIN_ACCESS_ADDED'
+    | 'ADMIN_ACCESS_UPDATED'
+    | 'ADMIN_ACCESS_REMOVED';
   performedBy: string;
   performedByEmail?: string;
   eventId?: string | null;

@@ -1,5 +1,7 @@
 import type {
+  AdminAccessEntry,
   AdminDashboardData,
+  AdminRole,
   AdminStudentRecord,
   AttendancePolicyConfig,
   AttendanceRecord,
@@ -401,11 +403,12 @@ export const api = {
       }
     ),
 
-  // Admin Settings, Summary Reconciliation & Paginated Audit Logs
+  // Admin Settings, Access Control, Summary Reconciliation & Paginated Audit Logs
   getAdminSettings: (params?: { pageSize?: number; cursor?: string }) =>
     requestJson<{
       policy: AttendancePolicyConfig;
       semesters: SemesterRecord[];
+      adminAccess: AdminAccessEntry[];
       auditLogs: AuditLogEntry[];
       totalAuditLogs: number;
       nextLogsCursor: string | null;
@@ -416,6 +419,29 @@ export const api = {
         authMode: string;
       };
     }>('admin-settings', { query: params }),
+
+  saveAdminAccess: (payload: {
+    email: string;
+    displayName?: string;
+    adminRole: AdminRole;
+  }) =>
+    requestJson<{
+      entry: AdminAccessEntry;
+      adminAccess: AdminAccessEntry[];
+      message: string;
+    }>('admin-settings', {
+      method: 'POST',
+      body: { action: 'save_access', ...payload },
+    }),
+
+  removeAdminAccess: (email: string) =>
+    requestJson<{
+      adminAccess: AdminAccessEntry[];
+      message: string;
+    }>('admin-settings', {
+      method: 'POST',
+      body: { action: 'remove_access', email },
+    }),
 
   updateAttendancePolicy: (policy: Partial<AttendancePolicyConfig>) =>
     requestJson<{ policy: AttendancePolicyConfig; message: string }>('admin-settings', {

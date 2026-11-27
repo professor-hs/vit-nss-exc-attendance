@@ -117,9 +117,10 @@ export function AdminLoginPage() {
           </div>
 
           <div className="mt-6 border-t border-line pt-5 text-xs leading-relaxed text-subtle">
-            <p className="font-medium text-ink">Supported Administrative Roles</p>
+            <p className="font-medium text-ink">Supported Access Levels</p>
             <p className="mt-1">
-              Super Admin · NSS Admin · Faculty Coordinator · Attendance Manager · Read-only Admin
+              Admin (Full Access) · Editor (Edit Access) · Faculty Coordinator · Attendance Manager
+              · Viewer (Read-Only)
             </p>
           </div>
         </div>

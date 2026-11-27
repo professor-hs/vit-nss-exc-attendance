@@ -2,12 +2,12 @@ import type { HandlerEvent } from '@netlify/functions';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import {
   hasAdminPermission,
-  isValidAdminRole,
   type AdminPermission,
   type AdminRole,
 } from '../../../shared/roles';
 import type { UserProfile, UserRole } from '../../../shared/types';
 import { isValidVitStudentEmail, normalizeEmail } from '../../../shared/validation';
+import { resolveEffectiveAdminRole } from './adminAccess';
 import { getAdminAuth, getAdminDb } from './firebaseAdmin';
 import { HttpError } from './http';
 
@@ -24,66 +24,6 @@ export interface AuthenticatedContext {
   isAdmin: boolean;
   token: DecodedIdToken;
   userProfile: UserProfile;
-}
-
-/**
- * Parses server-controlled admin role mappings from:
- * 1) `ADMIN_ROLES` env var: `coord@vit.ac.in:faculty_coordinator,lead@vitstudent.ac.in:nss_admin`
- * 2) `ADMIN_ALLOWLIST` env var: comma-separated emails (granted `super_admin` by default)
- */
-function getServerAdminRoleMap(): Map<string, AdminRole> {
-  const roleMap = new Map<string, AdminRole>();
-
-  const allowlistRaw = process.env.ADMIN_ALLOWLIST ?? '';
-  allowlistRaw
-    .split(',')
-    .map((entry) => normalizeEmail(entry))
-    .filter(Boolean)
-    .forEach((email) => {
-      roleMap.set(email, 'super_admin');
-    });
-
-  const rolesRaw = process.env.ADMIN_ROLES ?? '';
-  rolesRaw
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .forEach((pair) => {
-      const [rawEmail, rawRole] = pair.split(':');
-      const email = normalizeEmail(rawEmail ?? '');
-      const candidateRole = (rawRole ?? '').trim().toLowerCase();
-      if (email && isValidAdminRole(candidateRole)) {
-        roleMap.set(email, candidateRole);
-      }
-    });
-
-  return roleMap;
-}
-
-/**
- * Determines granular admin role strictly from trusted server-side sources:
- * 1. Firebase Auth Custom Claims (`adminRole` / `role` / `admin: true`)
- * 2. Server-controlled `ADMIN_ROLES` and `ADMIN_ALLOWLIST` environment variables
- * NEVER trusts user-editable Firestore document fields.
- */
-function resolveServerAdminRole(
-  decodedToken: DecodedIdToken,
-  normalizedEmail: string
-): AdminRole | null {
-  const claimAdminRole = decodedToken.adminRole as string | undefined;
-  if (isValidAdminRole(claimAdminRole)) {
-    return claimAdminRole;
-  }
-
-  const serverMap = getServerAdminRoleMap();
-  const mapped = serverMap.get(normalizedEmail);
-  if (mapped) return mapped;
-
-  if (decodedToken.admin === true || decodedToken.role === 'admin') {
-    return 'super_admin';
-  }
-
-  return null;
 }
 
 function extractBearerToken(event: HandlerEvent): string {
@@ -140,8 +80,20 @@ export async function authenticateRequest(
   }
 
   const email = normalizeEmail(rawEmail);
-  const adminRole = resolveServerAdminRole(decodedToken, email);
+  const adminRole = await resolveEffectiveAdminRole(email, decodedToken);
   const isAdmin = adminRole !== null;
+
+  if (!isAdmin && (decodedToken.admin === true || decodedToken.role === 'admin')) {
+    try {
+      await auth.setCustomUserClaims(decodedToken.uid, {
+        admin: false,
+        role: 'student',
+        adminRole: null,
+      });
+    } catch (claimErr) {
+      console.warn('[Auth] Failed to revoke stale admin custom claim:', claimErr);
+    }
+  }
 
   if (!isAdmin && !isValidVitStudentEmail(email)) {
     throw new HttpError(403, DOMAIN_RESTRICTION_MESSAGE, 'INVALID_EMAIL_DOMAIN');

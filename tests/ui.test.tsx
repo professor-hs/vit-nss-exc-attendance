@@ -26,6 +26,7 @@ describe('Public Pages & Route Protection UI', () => {
       0
     );
     expect(screen.getByText(/Illustrative interface preview/i)).toBeInTheDocument();
+    expect(screen.queryByText(/VIT Vellore · Fall 2026–27/i)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Terms of Service/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Privacy Policy/i })).toBeInTheDocument();
   });
