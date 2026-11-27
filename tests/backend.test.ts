@@ -3,8 +3,9 @@ import { decodeCursor, encodeCursor } from '../netlify/functions/lib/cursor';
 import { buildFacultyId } from '../netlify/functions/lib/faculties';
 import { csvResponse, handleError, HttpError, jsonResponse } from '../netlify/functions/lib/http';
 import { enforceRateLimit } from '../netlify/functions/lib/rateLimit';
+import { isStudentInSemesterRoster } from '../netlify/functions/lib/summaries';
 import { hasAdminPermission, hasEditAccess, isValidAdminRole } from '../shared/roles';
-import { DEFAULT_FACULTIES } from '../shared/types';
+import { DEFAULT_FACULTIES, type StudentRosterEntry } from '../shared/types';
 import { buildAttendanceDocId, chunkArray } from '../shared/validation';
 
 describe('Backend Cursor Pagination Codec', () => {
@@ -133,5 +134,44 @@ describe('8 NSS Faculties Configuration', () => {
     expect(buildFacultyId('winter_2026_27_faculty_4', 4, 'winter_2026_27')).toBe(
       'winter_2026_27_faculty_4'
     );
+  });
+});
+
+describe('Strict Semester Roster Isolation', () => {
+  const legacyFallStudent: StudentRosterEntry = {
+    registrationNumber: '23MID0283',
+    studentName: 'Fall Student',
+    email: '',
+    facultyId: 'faculty_1',
+    facultyName: 'Dr. BOOPALAN G',
+    isActive: true,
+    importedAt: '2026-07-01T00:00:00.000Z',
+    importedBy: 'admin',
+  };
+
+  const winterOnlyStudent: StudentRosterEntry = {
+    registrationNumber: '25BCE0001',
+    studentName: 'Winter Student',
+    email: '',
+    semesterId: 'winter_2025_26',
+    semesterIds: ['winter_2025_26'],
+    semesterFaculties: {
+      winter_2025_26: { facultyId: 'winter_2025_26_faculty_1', facultyName: 'Faculty 1' },
+    },
+    facultyId: 'winter_2025_26_faculty_1',
+    facultyName: 'Faculty 1',
+    isActive: true,
+    importedAt: '2026-01-10T00:00:00.000Z',
+    importedBy: 'admin',
+  };
+
+  it('keeps legacy Fall students strictly in Fall and rejects them in Winter (NOT_IN_ROSTER)', () => {
+    expect(isStudentInSemesterRoster(legacyFallStudent, 'fall_2026_27')).toBe(true);
+    expect(isStudentInSemesterRoster(legacyFallStudent, 'winter_2025_26')).toBe(false);
+  });
+
+  it('keeps Winter-only students strictly in Winter and out of Fall', () => {
+    expect(isStudentInSemesterRoster(winterOnlyStudent, 'winter_2025_26')).toBe(true);
+    expect(isStudentInSemesterRoster(winterOnlyStudent, 'fall_2026_27')).toBe(false);
   });
 });

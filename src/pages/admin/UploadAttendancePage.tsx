@@ -419,6 +419,9 @@ export function UploadAttendancePage() {
                       setSelectedSemesterId(e.target.value);
                       setPreview(null);
                       setActiveJob(null);
+                      setCsvFileName('');
+                      setCsvRegNos([]);
+                      setManualText('');
                       setError(null);
                     }}
                     disabled={runningJob}
@@ -652,10 +655,13 @@ export function UploadAttendancePage() {
             {preview && (
               <div className="card-padded space-y-5">
                 <div className="border-b border-line pb-4">
-                  <h2 className="text-base font-semibold text-ink">Upload Validation Preview</h2>
+                  <h2 className="text-base font-semibold text-ink">
+                    Upload Validation Preview · {preview.semesterName}
+                  </h2>
                   <p className="mt-0.5 text-xs text-subtle">
-                    Will write across <strong>{preview.estimatedBatches}</strong> safe atomic
-                    batch(es) of up to {preview.batchSize} students each.
+                    Validated strictly against the <strong>{preview.semesterName}</strong> EXC
+                    student roster. Will write across <strong>{preview.estimatedBatches}</strong>{' '}
+                    safe atomic batch(es) of up to {preview.batchSize} students each.
                   </p>
                 </div>
 

@@ -20,6 +20,40 @@ import { getSemesterById, listSemesters, refreshSemesterEventCounts } from './se
 const SAFE_BATCH_WRITE_LIMIT = 400;
 
 /**
+ * Authoritative check: determines whether a `studentRoster` entry is officially
+ * registered as an EXC student in the given academic semester.
+ * - Fall Semester (`fall_2026_27`): preserves 100% of legacy Fall roster docs (no `semesterId` yet)
+ *   as well as explicitly tagged Fall docs.
+ * - Any other semester (e.g. `winter_2025_26`): requires explicit enrollment in that semester
+ *   via `semesterIds`, `semesterFaculties[semesterId]`, or `semesterId`.
+ */
+export function isStudentInSemesterRoster(
+  entry: StudentRosterEntry | undefined | null,
+  semesterId: string
+): boolean {
+  if (!entry || entry.isActive === false) return false;
+  const cleanSem = (semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
+  if (cleanSem === DEFAULT_SEMESTER_ID) {
+    return (
+      !entry.semesterId ||
+      entry.semesterId === DEFAULT_SEMESTER_ID ||
+      Boolean(entry.semesterFaculties?.[DEFAULT_SEMESTER_ID]) ||
+      (Array.isArray(entry.semesterIds) && entry.semesterIds.includes(DEFAULT_SEMESTER_ID))
+    );
+  }
+  return (
+    entry.semesterId === cleanSem ||
+    Boolean(entry.semesterFaculties?.[cleanSem]) ||
+    (Array.isArray(entry.semesterIds) && entry.semesterIds.includes(cleanSem))
+  );
+}
+
+function formatHourBucketLabel(hours: number): string {
+  const rounded = Math.round(hours * 100) / 100;
+  return `${Number.isInteger(rounded) ? rounded : rounded} hrs`;
+}
+
+/**
  * Fetches a student's pre-aggregated summary document for O(1) dashboard performance.
  * If the summary document does not exist yet (e.g., first login in a new semester),
  * materializes it cleanly from ONLY that student's own attendance records + semester eligibleEventCount.
@@ -241,6 +275,7 @@ export async function ensureSummaryDocsForRosterBatch(params: {
           ...(item.facultyName !== undefined ? { facultyName: item.facultyName } : {}),
           ...(item.department ? { department: item.department } : {}),
           ...(item.academicYear ? { academicYear: item.academicYear } : {}),
+          enrolledInRoster: true,
           isActive: true,
           isVerified: item.isVerified,
           linkedUid: item.linkedUid,
@@ -259,6 +294,7 @@ export async function ensureSummaryDocsForRosterBatch(params: {
           academicYear: item.academicYear || '',
           semesterId: params.semesterId,
           semesterName: params.semesterName,
+          enrolledInRoster: true,
           isActive: true,
           isVerified: item.isVerified,
           linkedUid: item.linkedUid,
@@ -330,7 +366,7 @@ export async function computeAdminDashboardData(params: {
   const isFilteredByDate = Boolean(dateFrom || dateTo);
 
   // Use short-lived cached stats doc when no date filter is applied and not force-refreshing
-  const DASHBOARD_CACHE_VERSION = 2;
+  const DASHBOARD_CACHE_VERSION = 3;
   if (!isFilteredByDate && !params.forceRefresh) {
     const cacheSnap = await db.collection('dashboardStats').doc(semesterId).get();
     if (cacheSnap.exists) {
@@ -346,79 +382,75 @@ export async function computeAdminDashboardData(params: {
     }
   }
 
-  // Compute semester-scoped registered & verified student counts
-  const countStudentsForSemester = async (): Promise<{
-    totalRegisteredStudents: number;
+  // Fetch EXC students strictly registered in the selected semester (NEVER event-attendance-only records!)
+  const fetchSemesterRegisteredStudents = async (): Promise<{
+    registeredRegNos: Set<string>;
     verifiedStudentsCount: number;
   }> => {
     if (semesterId === 'ALL') {
-      const [allActiveSnap, allVerifiedSnap] = await Promise.all([
-        db.collection('studentRoster').where('isActive', '==', true).count().get(),
-        db.collection('studentRoster').where('linkedUid', '!=', null).count().get(),
-      ]);
-      return {
-        totalRegisteredStudents: allActiveSnap.data().count,
-        verifiedStudentsCount: allVerifiedSnap.data().count,
-      };
+      const rosterSnap = await db
+        .collection('studentRoster')
+        .select('isActive', 'linkedUid')
+        .get();
+      const registeredRegNos = new Set<string>();
+      let verifiedStudentsCount = 0;
+      rosterSnap.docs.forEach((doc) => {
+        if (doc.get('isActive') === false) return;
+        registeredRegNos.add(doc.id);
+        if (doc.get('linkedUid')) verifiedStudentsCount += 1;
+      });
+      return { registeredRegNos, verifiedStudentsCount };
     }
 
     if (semesterId === DEFAULT_SEMESTER_ID) {
-      const [allActiveSnap, otherSemOnlySnap, fallVerifiedSnap] = await Promise.all([
-        db.collection('studentRoster').where('isActive', '==', true).count().get(),
-        db
-          .collection('studentRoster')
-          .where('semesterId', '!=', DEFAULT_SEMESTER_ID)
-          .count()
-          .get()
-          .catch(() => null),
-        db
-          .collection('studentSummaries')
-          .where('semesterId', '==', DEFAULT_SEMESTER_ID)
-          .where('isVerified', '==', true)
-          .count()
-          .get()
-          .catch(() => null),
-      ]);
-
-      const totalRegisteredStudents = Math.max(
-        0,
-        allActiveSnap.data().count - (otherSemOnlySnap?.data().count ?? 0)
-      );
-
-      let verifiedStudentsCount = fallVerifiedSnap?.data().count ?? 0;
-      if (fallVerifiedSnap === null) {
-        const fallbackVerified = await db
-          .collection('studentRoster')
-          .where('linkedUid', '!=', null)
-          .count()
-          .get();
-        verifiedStudentsCount = Math.min(totalRegisteredStudents, fallbackVerified.data().count);
-      }
-
-      return { totalRegisteredStudents, verifiedStudentsCount };
+      const rosterSnap = await db
+        .collection('studentRoster')
+        .select('isActive', 'linkedUid', 'semesterId', 'semesterIds', 'semesterFaculties')
+        .get();
+      const registeredRegNos = new Set<string>();
+      let verifiedStudentsCount = 0;
+      rosterSnap.docs.forEach((doc) => {
+        const entry = doc.data() as StudentRosterEntry;
+        if (!isStudentInSemesterRoster(entry, DEFAULT_SEMESTER_ID)) return;
+        registeredRegNos.add(doc.id);
+        if (entry.linkedUid) verifiedStudentsCount += 1;
+      });
+      return { registeredRegNos, verifiedStudentsCount };
     }
 
-    // Non-Fall Semesters: count strictly from `studentSummaries` enrolled in this semester
-    const [semTotalSnap, semVerifiedSnap] = await Promise.all([
-      db.collection('studentSummaries').where('semesterId', '==', semesterId).count().get(),
+    // Non-Fall Semesters: strictly students registered in this semester's EXC roster
+    const [byArraySnap, byDirectSnap] = await Promise.all([
       db
-        .collection('studentSummaries')
+        .collection('studentRoster')
+        .where('semesterIds', 'array-contains', semesterId)
+        .select('isActive', 'linkedUid', 'semesterId', 'semesterIds', 'semesterFaculties')
+        .get(),
+      db
+        .collection('studentRoster')
         .where('semesterId', '==', semesterId)
-        .where('isVerified', '==', true)
-        .count()
-        .get()
-        .catch(() => null),
+        .select('isActive', 'linkedUid', 'semesterId', 'semesterIds', 'semesterFaculties')
+        .get(),
     ]);
 
-    return {
-      totalRegisteredStudents: semTotalSnap.data().count,
-      verifiedStudentsCount: semVerifiedSnap?.data().count ?? 0,
-    };
+    const registeredRegNos = new Set<string>();
+    const verifiedRegNos = new Set<string>();
+
+    for (const doc of [...byArraySnap.docs, ...byDirectSnap.docs]) {
+      const entry = doc.data() as StudentRosterEntry;
+      if (!isStudentInSemesterRoster(entry, semesterId)) continue;
+      registeredRegNos.add(doc.id);
+      if (entry.linkedUid) verifiedRegNos.add(doc.id);
+    }
+
+    return { registeredRegNos, verifiedStudentsCount: verifiedRegNos.size };
   };
 
-  const [semesters, studentCounts, eventsSnap, uploadsSnap] = await Promise.all([
+  const targetSummarySemesterId =
+    semesterId === 'ALL' ? policy.activeSemesterId : semesterId;
+
+  const [semesters, rosterScope, eventsSnap, uploadsSnap, summariesSnap] = await Promise.all([
     listSemesters(),
-    countStudentsForSemester(),
+    fetchSemesterRegisteredStudents(),
     semesterId === 'ALL'
       ? db.collection('events').get()
       : db.collection('events').where('semesterId', '==', semesterId).get(),
@@ -430,7 +462,15 @@ export async function computeAdminDashboardData(params: {
           .orderBy('timestamp', 'desc')
           .limit(10)
           .get(),
+    db
+      .collection('studentSummaries')
+      .where('semesterId', '==', targetSummarySemesterId)
+      .select('registrationNumber', 'totalCreditHours', 'eventsAttended')
+      .get(),
   ]);
+
+  const { registeredRegNos, verifiedStudentsCount } = rosterScope;
+  const totalRegisteredStudents = registeredRegNos.size;
 
   let events: NssEvent[] = eventsSnap.docs.map((doc) => ({
     ...(doc.data() as NssEvent),
@@ -451,33 +491,85 @@ export async function computeAdminDashboardData(params: {
     (e) => eligibleStatuses.has(e.status) && e.eligibleForAttendance !== false
   );
 
-  const totalAttendanceEntries = events.reduce((s, e) => s + (e.attendanceCount || 0), 0);
+  // Sum event credit hours directly (DO NOT multiply by student count!)
   const totalCreditHoursDistributed =
     Math.round(
-      events.reduce(
-        (s, e) => s + (e.totalHoursDistributed ?? (e.attendanceCount || 0) * e.creditHours),
-        0
-      ) * 100
+      eligibleEvents.reduce((s, e) => s + (Number(e.creditHours) || 0), 0) * 100
     ) / 100;
 
+  // Map ONLY registered EXC students' credit hours & attended counts for exact charts
+  const hoursByStudent = new Map<string, number>();
+  let excAttendanceRecordsCount = 0;
+
+  summariesSnap.docs.forEach((doc) => {
+    const regNo = (doc.get('registrationNumber') as string | undefined) || '';
+    if (!regNo || !registeredRegNos.has(regNo)) return;
+    const hrs = Math.round((Number(doc.get('totalCreditHours')) || 0) * 100) / 100;
+    const attended = Number(doc.get('eventsAttended')) || 0;
+    hoursByStudent.set(regNo, hrs);
+    excAttendanceRecordsCount += attended;
+  });
+
+  // Compute exact per-event EXC student attendance counts (filtering out any non-EXC records)
+  const excCountByEventId = new Map<string, number>();
+  let usedFilteredEventCounts = false;
+
+  if (semesterId !== 'ALL') {
+    if (totalRegisteredStudents === 0) {
+      usedFilteredEventCounts = true;
+    } else {
+      try {
+        const attSnap = await db
+          .collection('attendance')
+          .where('semesterId', '==', semesterId)
+          .select('eventId', 'registrationNumber')
+          .get();
+        attSnap.docs.forEach((doc) => {
+          const regNo = (doc.get('registrationNumber') as string | undefined) || '';
+          const evtId = (doc.get('eventId') as string | undefined) || '';
+          if (!evtId || !registeredRegNos.has(regNo)) return;
+          excCountByEventId.set(evtId, (excCountByEventId.get(evtId) ?? 0) + 1);
+        });
+        usedFilteredEventCounts = true;
+      } catch (attErr) {
+        console.warn('[AdminDashboard] Event EXC attendee filter fallback:', attErr);
+      }
+    }
+  }
+
   const eventParticipation = events
-    .map((evt) => ({
-      eventId: evt.eventId,
-      eventName: evt.eventName,
-      eventDate: evt.eventDate,
-      creditHours: evt.creditHours,
-      attendees: evt.attendanceCount || 0,
-      totalHoursDistributed:
-        Math.round(
-          (evt.totalHoursDistributed ?? (evt.attendanceCount || 0) * evt.creditHours) * 100
-        ) / 100,
-      status: evt.status,
-      semesterId: evt.semesterId,
-      semester: evt.semester,
-    }))
+    .map((evt) => {
+      const attendees = usedFilteredEventCounts
+        ? (excCountByEventId.get(evt.eventId) ?? 0)
+        : evt.attendanceCount || 0;
+      return {
+        eventId: evt.eventId,
+        eventName: evt.eventName,
+        eventDate: evt.eventDate,
+        creditHours: evt.creditHours,
+        attendees,
+        totalHoursDistributed: evt.creditHours,
+        status: evt.status,
+        semesterId: evt.semesterId,
+        semester: evt.semester,
+      };
+    })
     .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
 
+  const totalAttendanceEntries =
+    semesterId === 'ALL'
+      ? eventParticipation.reduce((s, e) => s + e.attendees, 0)
+      : usedFilteredEventCounts
+        ? eventParticipation.reduce((s, e) => s + e.attendees, 0)
+        : excAttendanceRecordsCount;
+
   const recentEvents = [...events]
+    .map((evt) => ({
+      ...evt,
+      attendanceCount: usedFilteredEventCounts
+        ? (excCountByEventId.get(evt.eventId) ?? 0)
+        : evt.attendanceCount || 0,
+    }))
     .sort((a, b) => b.eventDate.localeCompare(a.eventDate))
     .slice(0, 8);
 
@@ -486,62 +578,22 @@ export async function computeAdminDashboardData(params: {
     uploadId: doc.id,
   }));
 
-  // Compute EXC credit-hour distribution using O(1) indexed `.count()` aggregations on studentSummaries
-  // Wrapped safely so dashboard never 500s while an index finishes building
-  const activeSemesterId =
-    semesterId === 'ALL' ? policy.activeSemesterId : semesterId;
+  // Build exact EXC Credit Hours Distribution bar chart: how many EXC students have how many hours
+  const exactHourCounts = new Map<number, number>();
+  registeredRegNos.forEach((regNo) => {
+    const hrs = hoursByStudent.get(regNo) ?? 0;
+    exactHourCounts.set(hrs, (exactHourCounts.get(hrs) ?? 0) + 1);
+  });
 
-  const totalRegisteredStudents = studentCounts.totalRegisteredStudents;
-  const verifiedStudentsCount = studentCounts.verifiedStudentsCount;
-  let attendanceDistribution = [
-    { bucket: '0 hrs', count: totalRegisteredStudents },
-    { bucket: '1–5 hrs', count: 0 },
-    { bucket: '6–15 hrs', count: 0 },
-    { bucket: '16–30 hrs', count: 0 },
-    { bucket: '30+ hrs', count: 0 },
-  ];
-
-  try {
-    const summaryBase = db
-      .collection('studentSummaries')
-      .where('semesterId', '==', activeSemesterId);
-
-    const [b0, b1, b6, b16, b30, totalSummariesCount] = await Promise.all([
-      summaryBase.where('totalCreditHours', '==', 0).count().get(),
-      summaryBase
-        .where('totalCreditHours', '>', 0)
-        .where('totalCreditHours', '<=', 5)
-        .count()
-        .get(),
-      summaryBase
-        .where('totalCreditHours', '>', 5)
-        .where('totalCreditHours', '<=', 15)
-        .count()
-        .get(),
-      summaryBase
-        .where('totalCreditHours', '>', 15)
-        .where('totalCreditHours', '<=', 30)
-        .count()
-        .get(),
-      summaryBase.where('totalCreditHours', '>', 30).count().get(),
-      summaryBase.count().get(),
-    ]);
-
-    const studentsWithoutSummaryYet = Math.max(
-      0,
-      totalRegisteredStudents - totalSummariesCount.data().count
-    );
-
-    attendanceDistribution = [
-      { bucket: '0 hrs', count: b0.data().count + studentsWithoutSummaryYet },
-      { bucket: '1–5 hrs', count: b1.data().count },
-      { bucket: '6–15 hrs', count: b6.data().count },
-      { bucket: '16–30 hrs', count: b16.data().count },
-      { bucket: '30+ hrs', count: b30.data().count },
-    ];
-  } catch (distErr) {
-    console.warn('[AdminDashboard] Credit-hour distribution index fallback:', distErr);
-  }
+  const attendanceDistribution =
+    totalRegisteredStudents === 0
+      ? []
+      : Array.from(exactHourCounts.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([hrs, count]) => ({
+            bucket: formatHourBucketLabel(hrs),
+            count,
+          }));
 
   const matchedSemester = semesters.find((s) => s.semesterId === semesterId);
   const semesterName =

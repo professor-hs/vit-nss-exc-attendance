@@ -16,7 +16,7 @@ import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, jsonResponse, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
 import { getSemesterById } from './lib/semesters';
-import { fetchDocsInChunks } from './lib/summaries';
+import { fetchDocsInChunks, isStudentInSemesterRoster } from './lib/summaries';
 
 /**
  * Scalable, cursor-paginated Admin Student Records endpoint.
@@ -124,76 +124,91 @@ export const handler: Handler = async (event) => {
       return jsonResponse(200, response);
     }
 
-    // Path B (Non-Fall Semesters): query indexed `studentSummaries` scoped cleanly to this semester
+    // Path B (Non-Fall Semesters): strictly read EXC students registered in this semester's roster
+    // joined with O(pageSize) `studentSummaries` (never shows stray non-roster attendance records!)
     const isEmailSearch = search.includes('@');
     if (semesterId !== DEFAULT_SEMESTER_ID) {
-      let sumQuery: FirebaseFirestore.Query = db
-        .collection('studentSummaries')
-        .where('semesterId', '==', semesterId);
+      const [byArraySnap, byDirectSnap] = await Promise.all([
+        db.collection('studentRoster').where('semesterIds', 'array-contains', semesterId).get(),
+        db.collection('studentRoster').where('semesterId', '==', semesterId).get(),
+      ]);
 
-      if (facultyId && facultyId !== 'all') {
-        sumQuery = sumQuery.where('facultyId', '==', facultyId);
+      const mergedByReg = new Map<string, StudentRosterEntry>();
+      for (const doc of [...byArraySnap.docs, ...byDirectSnap.docs]) {
+        const data = doc.data() as StudentRosterEntry;
+        if (!isStudentInSemesterRoster(data, semesterId)) continue;
+        const semFac = data.semesterFaculties?.[semesterId];
+        mergedByReg.set(doc.id, {
+          ...data,
+          registrationNumber: doc.id,
+          facultyId: semFac?.facultyId ?? (data.semesterId === semesterId ? data.facultyId : '') ?? '',
+          facultyName:
+            semFac?.facultyName ?? (data.semesterId === semesterId ? data.facultyName : '') ?? '',
+        });
       }
 
+      let filtered = Array.from(mergedByReg.values());
+      if (facultyId && facultyId !== 'all') {
+        filtered = filtered.filter((s) => s.facultyId === facultyId);
+      }
       if (search) {
         if (isEmailSearch) {
           const lower = search.toLowerCase();
-          sumQuery = sumQuery
-            .where('email', '>=', lower)
-            .where('email', '<=', `${lower}\uf8ff`)
-            .orderBy('email', 'asc');
+          filtered = filtered.filter((s) => (s.email || '').toLowerCase().startsWith(lower));
         } else {
           const upper = normalizeRegistrationNumber(search);
-          sumQuery = sumQuery
-            .where('registrationNumber', '>=', upper)
-            .where('registrationNumber', '<=', `${upper}\uf8ff`)
-            .orderBy('registrationNumber', 'asc');
+          filtered = filtered.filter((s) => s.registrationNumber.startsWith(upper));
         }
-      } else {
-        sumQuery = sumQuery.orderBy('registrationNumber', 'asc');
       }
 
-      const countSnap = await sumQuery.count().get();
-      if (cursorValues && cursorValues.length === 1) {
-        sumQuery = sumQuery.startAfter(cursorValues[0]);
-      }
+      filtered.sort((a, b) =>
+        isEmailSearch
+          ? (a.email || '').localeCompare(b.email || '')
+          : a.registrationNumber.localeCompare(b.registrationNumber)
+      );
 
-      const sumSnap = await sumQuery.limit(pageSize + 1).get();
-      const hasMore = sumSnap.docs.length > pageSize;
-      const pageDocs = hasMore ? sumSnap.docs.slice(0, pageSize) : sumSnap.docs;
+      const offset =
+        cursorValues && typeof cursorValues[0] === 'number' && cursorValues[0] >= 0
+          ? cursorValues[0]
+          : 0;
+      const totalCount = filtered.length;
+      const pageEntries = filtered.slice(offset, offset + pageSize);
+      const hasMore = offset + pageSize < totalCount;
+      const nextCursor = hasMore ? encodeCursor([offset + pageSize]) : null;
 
-      const items: AdminStudentRecord[] = pageDocs.map((doc) => {
-        const s = doc.data() as StudentSummaryDoc;
+      const summaryIds = pageEntries.map((r) =>
+        buildStudentSummaryDocId(semesterId, r.registrationNumber)
+      );
+      const summaryMap = await fetchDocsInChunks<StudentSummaryDoc>('studentSummaries', summaryIds);
+
+      const items: AdminStudentRecord[] = pageEntries.map((entry) => {
+        const summary = summaryMap.get(
+          buildStudentSummaryDocId(semesterId, entry.registrationNumber)
+        );
         return {
-          registrationNumber: s.registrationNumber,
-          studentName: s.studentName || '',
-          programme: s.programme || '',
-          email: s.email || '',
-          facultyId: s.facultyId || '',
-          facultyName: s.facultyName || '',
-          department: s.department || '',
-          academicYear: s.academicYear || '',
-          semesterId: s.semesterId,
-          isActive: s.isActive !== false,
-          isVerified: Boolean(s.isVerified),
-          linkedUid: s.linkedUid ?? null,
-          eventsAttended: s.eventsAttended ?? 0,
-          totalCreditHours: s.totalCreditHours ?? 0,
-          attendancePercentage: s.attendancePercentage ?? 0,
+          registrationNumber: entry.registrationNumber,
+          studentName: entry.studentName || summary?.studentName || '',
+          programme: entry.programme || summary?.programme || '',
+          email: entry.email || '',
+          facultyId: entry.facultyId || '',
+          facultyName: entry.facultyName || '',
+          department: entry.department || summary?.department || '',
+          academicYear: entry.academicYear || summary?.academicYear || '',
+          semesterId,
+          isActive: entry.isActive !== false,
+          isVerified: Boolean(entry.linkedUid),
+          linkedUid: entry.linkedUid ?? null,
+          eventsAttended: summary?.eventsAttended ?? 0,
+          totalCreditHours: summary?.totalCreditHours ?? 0,
+          attendancePercentage: summary?.attendancePercentage ?? 0,
           eligibleEventsCount: eligibleEventCount,
-          lastUpdated: s.lastUpdated,
+          lastUpdated: summary?.lastUpdated,
         };
       });
 
-      const lastItem = items[items.length - 1];
-      const nextCursor =
-        hasMore && lastItem
-          ? encodeCursor([isEmailSearch ? lastItem.email : lastItem.registrationNumber])
-          : null;
-
       return jsonResponse(200, {
         items,
-        totalCount: countSnap.data().count,
+        totalCount,
         pageSize,
         nextCursor,
         hasMore,

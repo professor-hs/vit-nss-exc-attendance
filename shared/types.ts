@@ -192,6 +192,7 @@ export interface StudentSummaryDoc {
   academicYear?: string;
   semesterId: string;
   semesterName: string;
+  enrolledInRoster?: boolean;
   isActive: boolean;
   isVerified: boolean;
   linkedUid: string | null;

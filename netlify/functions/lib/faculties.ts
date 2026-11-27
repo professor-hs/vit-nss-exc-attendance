@@ -180,40 +180,61 @@ export async function listFacultiesWithCounts(
 
   const faculties = await ensureFacultiesForSemester(cleanSem, configuredCount);
 
-  const counts = await Promise.all(
-    faculties.map(async (fac) => {
-      if (cleanSem === DEFAULT_SEMESTER_ID) {
-        // Guaranteed 100% accurate for all existing Fall students in studentRoster
+  if (cleanSem === DEFAULT_SEMESTER_ID) {
+    const counts = await Promise.all(
+      faculties.map(async (fac) => {
         const countSnap = await db
           .collection('studentRoster')
           .where('facultyId', '==', fac.facultyId)
           .count()
           .get();
         return countSnap.data().count;
-      }
+      })
+    );
 
-      try {
-        const sumCountSnap = await db
-          .collection('studentSummaries')
-          .where('semesterId', '==', cleanSem)
-          .where('facultyId', '==', fac.facultyId)
-          .count()
-          .get();
-        return sumCountSnap.data().count;
-      } catch {
-        const rosterCountSnap = await db
-          .collection('studentRoster')
-          .where('facultyId', '==', fac.facultyId)
-          .count()
-          .get();
-        return rosterCountSnap.data().count;
-      }
-    })
-  );
+    return faculties.map((fac, idx) => ({
+      ...fac,
+      studentCount: counts[idx] ?? 0,
+    }));
+  }
 
-  return faculties.map((fac, idx) => ({
+  // Non-Fall Semesters: count strictly EXC students officially enrolled in this semester's roster
+  const [byArraySnap, byDirectSnap] = await Promise.all([
+    db
+      .collection('studentRoster')
+      .where('semesterIds', 'array-contains', cleanSem)
+      .select('isActive', 'semesterId', 'facultyId', 'semesterFaculties')
+      .get(),
+    db
+      .collection('studentRoster')
+      .where('semesterId', '==', cleanSem)
+      .select('isActive', 'semesterId', 'facultyId', 'semesterFaculties')
+      .get(),
+  ]);
+
+  const seenRegNos = new Set<string>();
+  const countByFacultyId = new Map<string, number>();
+
+  for (const doc of [...byArraySnap.docs, ...byDirectSnap.docs]) {
+    if (seenRegNos.has(doc.id)) continue;
+    if (doc.get('isActive') === false) continue;
+    seenRegNos.add(doc.id);
+
+    const semFacs = doc.get('semesterFaculties') as
+      | Record<string, { facultyId?: string; facultyName?: string }>
+      | undefined;
+    const assignedFacId =
+      semFacs?.[cleanSem]?.facultyId ||
+      (doc.get('semesterId') === cleanSem ? (doc.get('facultyId') as string | undefined) : '') ||
+      '';
+    if (assignedFacId) {
+      countByFacultyId.set(assignedFacId, (countByFacultyId.get(assignedFacId) ?? 0) + 1);
+    }
+  }
+
+  return faculties.map((fac) => ({
     ...fac,
-    studentCount: counts[idx] ?? 0,
+    studentCount: countByFacultyId.get(fac.facultyId) ?? 0,
   }));
 }
 

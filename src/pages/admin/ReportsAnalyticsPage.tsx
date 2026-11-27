@@ -223,8 +223,9 @@ export function ReportsAnalyticsPage() {
                 accent="forest"
               />
               <StatCard
-                label="Total EXC Hours Awarded"
-                value={formatCreditHours(data.stats.totalCreditHoursDistributed)}
+                label="Total Event Credit Hours"
+                value={`${formatCreditHours(data.stats.totalCreditHoursDistributed)} hrs`}
+                helperText="Sum of credit hours across published events"
               />
               <StatCard
                 label="Highest Participation"
@@ -237,10 +238,10 @@ export function ReportsAnalyticsPage() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <div className="card-padded">
                 <h2 className="text-sm font-semibold text-ink">
-                  EXC Credit Hours Awarded by Event
+                  EXC Credit Hours per Event
                 </h2>
                 <p className="mb-4 text-xs text-subtle">
-                  Cumulative credit hours distributed per event
+                  Configured EXC credit hours for each NSS event
                 </p>
                 {filteredEvents.length === 0 ? (
                   <EmptyState
@@ -253,7 +254,7 @@ export function ReportsAnalyticsPage() {
                       <BarChart
                         data={filteredEvents.slice(0, 10).map((e) => ({
                           name: e.eventName.length > 16 ? `${e.eventName.slice(0, 16)}…` : e.eventName,
-                          hours: e.totalHoursDistributed,
+                          hours: e.creditHours,
                         }))}
                         margin={{ top: 8, right: 12, left: -12, bottom: 24 }}
                       >
@@ -266,7 +267,7 @@ export function ReportsAnalyticsPage() {
                           textAnchor="end"
                         />
                         <YAxis tick={{ fontSize: 11, fill: '#5F665E' }} />
-                        <Tooltip formatter={(val: number) => [`${val} hrs`, 'Total EXC Hours']} />
+                        <Tooltip formatter={(val: number) => [`${val} hrs`, 'Event Credit Hours']} />
                         <Bar dataKey="hours" fill="#286343" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
@@ -279,18 +280,24 @@ export function ReportsAnalyticsPage() {
                   EXC Credit Hours Distribution
                 </h2>
                 <p className="mb-4 text-xs text-subtle">
-                  Registered students grouped by cumulative EXC credit hours earned
+                  Number of registered EXC students by credit hours earned
                 </p>
                 <div className="h-72 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={data.attendanceDistribution}
-                      margin={{ top: 8, right: 12, left: -12, bottom: 8 }}
+                      margin={{ top: 8, right: 12, left: -12, bottom: 16 }}
                     >
                       <CartesianGrid strokeDasharray="3 3" stroke="#E4E7E1" />
-                      <XAxis dataKey="bucket" tick={{ fontSize: 11, fill: '#5F665E' }} />
+                      <XAxis
+                        dataKey="bucket"
+                        tick={{ fontSize: 11, fill: '#5F665E' }}
+                        interval={0}
+                        angle={data.attendanceDistribution.length > 7 ? -25 : 0}
+                        textAnchor={data.attendanceDistribution.length > 7 ? 'end' : 'middle'}
+                      />
                       <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#5F665E' }} />
-                      <Tooltip formatter={(val: number) => [`${val} students`, 'Students']} />
+                      <Tooltip formatter={(val: number) => [`${val} EXC students`, 'Students']} />
                       <Bar dataKey="count" fill="#1F4F35" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>

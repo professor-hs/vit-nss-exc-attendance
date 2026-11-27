@@ -14,7 +14,7 @@ import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, HttpError, jsonResponse, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
 import { listSemesters } from './lib/semesters';
-import { getOrMaterializeStudentSummary } from './lib/summaries';
+import { getOrMaterializeStudentSummary, isStudentInSemesterRoster } from './lib/summaries';
 
 /**
  * Fast O(1) Student Dashboard Summary Endpoint:
@@ -120,18 +120,41 @@ export const handler: Handler = async (event) => {
       (isLegacyFall || isDirectRosterSem ? rosterData?.facultyName : '') ||
       '';
     const rosterStudentName = rosterData?.studentName || '';
+    const isEnrolledInSelectedSemester = isStudentInSemesterRoster(rosterData, semesterId);
+    const matchedSemObj = semesters.find((s) => s.semesterId === semesterId);
 
-    const summaryDoc = await getOrMaterializeStudentSummary({
-      registrationNumber: targetRegNo,
-      email: targetEmail,
-      semesterId,
-      policy,
-      isVerified,
-      linkedUid,
-      studentName: rosterStudentName,
-      facultyId: rosterFacultyId || undefined,
-      facultyName: rosterFacultyName || undefined,
-    });
+    // Only materialize a Firestore studentSummaries doc if this student is actually enrolled in `semesterId`
+    // (prevents creating stray summary docs in Winter when a Fall student browses semesters!)
+    const summaryDoc = isEnrolledInSelectedSemester
+      ? await getOrMaterializeStudentSummary({
+          registrationNumber: targetRegNo,
+          email: targetEmail,
+          semesterId,
+          policy,
+          isVerified,
+          linkedUid,
+          studentName: rosterStudentName,
+          facultyId: rosterFacultyId || undefined,
+          facultyName: rosterFacultyName || undefined,
+        })
+      : {
+          summaryId: `${semesterId}_${targetRegNo}`,
+          registrationNumber: targetRegNo,
+          studentName: rosterStudentName,
+          email: targetEmail,
+          facultyId: '',
+          facultyName: '',
+          semesterId,
+          semesterName: matchedSemObj?.semesterName ?? semesterId,
+          isActive: false,
+          isVerified: false,
+          linkedUid: null,
+          eventsAttended: 0,
+          totalCreditHours: 0,
+          eligibleEventCount: liveEligibleEventCount,
+          attendancePercentage: 0,
+          lastUpdated: new Date().toISOString(),
+        };
 
     const computed = computePercentageFromCounters({
       eventsAttended: summaryDoc.eventsAttended,

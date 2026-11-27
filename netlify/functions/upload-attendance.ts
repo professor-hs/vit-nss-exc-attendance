@@ -1,12 +1,13 @@
 import type { Handler } from '@netlify/functions';
-import type {
-  AttendanceRecord,
-  AttendanceRejectionItem,
-  AttendanceUploadLog,
-  AttendanceUploadPreview,
-  NssEvent,
-  StudentRosterEntry,
-  UploadBatchDoc,
+import {
+  DEFAULT_SEMESTER_ID,
+  type AttendanceRecord,
+  type AttendanceRejectionItem,
+  type AttendanceUploadLog,
+  type AttendanceUploadPreview,
+  type NssEvent,
+  type StudentRosterEntry,
+  type UploadBatchDoc,
 } from '../../shared/types';
 import {
   buildAttendanceDocId,
@@ -29,7 +30,11 @@ import {
   requireMethod,
 } from './lib/http';
 import { enforceRateLimit } from './lib/rateLimit';
-import { fetchDocsInChunks, invalidateDashboardCache } from './lib/summaries';
+import {
+  fetchDocsInChunks,
+  invalidateDashboardCache,
+  isStudentInSemesterRoster,
+} from './lib/summaries';
 
 interface UploadAttendanceRequest {
   mode?: 'preview' | 'init_job' | 'process_batch' | 'retry_failed';
@@ -108,19 +113,24 @@ async function validateAttendanceList(eventId: string, rawList: string[]) {
     fetchDocsInChunks<AttendanceRecord>('attendance', attendanceDocIds),
   ]);
 
+  const eventSemesterId = (nssEvent.semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
+  const eventSemesterLabel = nssEvent.semester || eventSemesterId;
   const validRegistrationNumbers: string[] = [];
   let notInRosterCount = 0;
   let alreadyMarkedCount = 0;
 
   for (const regNo of candidateRegNos) {
     const rosterEntry = rosterMap.get(regNo);
-    if (!rosterEntry || rosterEntry.isActive === false) {
+    // STRICT semester-scoped EXC roster check FIRST:
+    // Students registered only in another semester (e.g. Fall) are ALWAYS rejected as NOT_IN_ROSTER
+    // and never merged into this semester!
+    if (!isStudentInSemesterRoster(rosterEntry, eventSemesterId)) {
       notInRosterCount += 1;
       if (rejected.length < MAX_REJECTED_ITEMS_IN_RESPONSE) {
         rejected.push({
           registrationNumber: regNo,
           reason: 'NOT_IN_ROSTER',
-          message: 'Registration number is not present in the active authorized student roster.',
+          message: `Registration number is not in the ${eventSemesterLabel} EXC student roster.`,
         });
       }
       continue;

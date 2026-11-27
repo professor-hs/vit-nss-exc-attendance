@@ -139,7 +139,7 @@ export function AdminDashboardPage() {
               <StatCard
                 label="Total Registered Students"
                 value={data.stats.totalRegisteredStudents.toLocaleString()}
-                helperText={`${data.stats.verifiedStudentsCount.toLocaleString()} verified · ${data.semesterName}`}
+                helperText={`EXC students registered in ${data.semesterName}`}
               />
               <StatCard
                 label="Published Eligible Events"
@@ -149,13 +149,13 @@ export function AdminDashboardPage() {
               <StatCard
                 label="Total Attendance Records"
                 value={data.stats.totalAttendanceEntries.toLocaleString()}
-                helperText="Verified Present records"
+                helperText="Verified Present records (EXC students)"
                 accent="forest"
               />
               <StatCard
                 label="EXC Credit Hours Recorded"
-                value={formatCreditHours(data.stats.totalCreditHoursDistributed)}
-                helperText="Computed from event credit hours"
+                value={`${formatCreditHours(data.stats.totalCreditHoursDistributed)} hrs`}
+                helperText="Sum of credit hours across all published events"
                 accent="forest"
               />
             </div>
@@ -167,7 +167,7 @@ export function AdminDashboardPage() {
                   <div>
                     <h2 className="text-sm font-semibold text-ink">Event Participation</h2>
                     <p className="text-xs text-subtle">
-                      Students marked Present per recent NSS event
+                      Registered EXC students marked Present per recent NSS event
                     </p>
                   </div>
                   <Link
@@ -205,7 +205,7 @@ export function AdminDashboardPage() {
                             borderColor: '#E4E7E1',
                             fontSize: '12px',
                           }}
-                          formatter={(value: number) => [`${value} students`, 'Attended']}
+                          formatter={(value: number) => [`${value} EXC students`, 'Attended']}
                         />
                         <Bar dataKey="attendees" fill="#286343" radius={[4, 4, 0, 0]} />
                       </BarChart>
@@ -218,24 +218,31 @@ export function AdminDashboardPage() {
                 <div className="mb-4">
                   <h2 className="text-sm font-semibold text-ink">EXC Credit Hours Distribution</h2>
                   <p className="text-xs text-subtle">
-                    Registered students grouped by total EXC credit hours earned
+                    Number of registered EXC students by total credit hours earned
                   </p>
                 </div>
 
-                {data.stats.totalRegisteredStudents === 0 ? (
+                {data.stats.totalRegisteredStudents === 0 ||
+                data.attendanceDistribution.length === 0 ? (
                   <EmptyState
-                    title="No students imported"
-                    description="Upload the student Excel (.xlsx) list in Faculties & Roster to track credit-hour distribution."
+                    title="No EXC students registered"
+                    description={`Upload the student Excel (.xlsx) roster for ${data.semesterName} in Faculties & Roster to view credit-hour distribution.`}
                   />
                 ) : (
                   <div className="h-72 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={data.attendanceDistribution}
-                        margin={{ top: 8, right: 12, left: -12, bottom: 8 }}
+                        margin={{ top: 8, right: 12, left: -12, bottom: 16 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="#E4E7E1" />
-                        <XAxis dataKey="bucket" tick={{ fontSize: 11, fill: '#5F665E' }} />
+                        <XAxis
+                          dataKey="bucket"
+                          tick={{ fontSize: 11, fill: '#5F665E' }}
+                          interval={0}
+                          angle={data.attendanceDistribution.length > 7 ? -25 : 0}
+                          textAnchor={data.attendanceDistribution.length > 7 ? 'end' : 'middle'}
+                        />
                         <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#5F665E' }} />
                         <Tooltip
                           contentStyle={{
@@ -243,7 +250,7 @@ export function AdminDashboardPage() {
                             borderColor: '#E4E7E1',
                             fontSize: '12px',
                           }}
-                          formatter={(value: number) => [`${value} students`, 'Students']}
+                          formatter={(value: number) => [`${value} EXC students`, 'Students']}
                         />
                         <Bar dataKey="count" fill="#1F4F35" radius={[4, 4, 0, 0]} />
                       </BarChart>

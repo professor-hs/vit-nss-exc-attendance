@@ -13,6 +13,7 @@ import { getAdminDb } from './lib/firebaseAdmin';
 import { excelResponse, handleError, HttpError, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
 import { getSemesterById } from './lib/semesters';
+import { isStudentInSemesterRoster } from './lib/summaries';
 
 type ExportType = 'complete' | 'event-wise' | 'student-wise' | 'credit-summary';
 
@@ -153,40 +154,28 @@ export const handler: Handler = async (event) => {
         summaryByRegNo.set(s.registrationNumber, s);
       });
 
-      let rosterEntries: StudentRosterEntry[] =
-        targetSemesterId === DEFAULT_SEMESTER_ID
-          ? rosterSnap.docs
-              .map((doc) => ({
-                ...(doc.data() as StudentRosterEntry),
-                registrationNumber: doc.id,
-              }))
-              .filter(
-                (stu) =>
-                  !stu.semesterId ||
-                  stu.semesterId === DEFAULT_SEMESTER_ID ||
-                  Boolean(stu.semesterFaculties?.[DEFAULT_SEMESTER_ID]) ||
-                  Boolean(stu.semesterIds?.includes(DEFAULT_SEMESTER_ID))
-              )
-          : summariesSnap.docs
-              .map((doc) => {
-                const s = doc.data() as StudentSummaryDoc;
-                return {
-                  registrationNumber: s.registrationNumber,
-                  studentName: s.studentName || '',
-                  programme: s.programme || '',
-                  email: s.email || '',
-                  facultyId: s.facultyId || '',
-                  facultyName: s.facultyName || '',
-                  department: s.department || '',
-                  academicYear: s.academicYear || '',
-                  isActive: s.isActive !== false,
-                  linkedUid: s.linkedUid ?? null,
-                  importedAt: s.lastUpdated || '',
-                  importedBy: '',
-                  updatedAt: s.lastUpdated || '',
-                } satisfies StudentRosterEntry;
-              })
-              .sort((a, b) => a.registrationNumber.localeCompare(b.registrationNumber));
+      let rosterEntries: StudentRosterEntry[] = rosterSnap.docs
+        .map((doc) => {
+          const data = doc.data() as StudentRosterEntry;
+          const semFac = data.semesterFaculties?.[targetSemesterId];
+          return {
+            ...data,
+            registrationNumber: doc.id,
+            facultyId:
+              semFac?.facultyId ??
+              (targetSemesterId === DEFAULT_SEMESTER_ID || data.semesterId === targetSemesterId
+                ? data.facultyId
+                : '') ??
+              '',
+            facultyName:
+              semFac?.facultyName ??
+              (targetSemesterId === DEFAULT_SEMESTER_ID || data.semesterId === targetSemesterId
+                ? data.facultyName
+                : '') ??
+              '',
+          };
+        })
+        .filter((stu) => isStudentInSemesterRoster(stu, targetSemesterId));
 
       if (facultyIdParam && facultyIdParam !== 'all') {
         rosterEntries = rosterEntries.filter((stu) => stu.facultyId === facultyIdParam);

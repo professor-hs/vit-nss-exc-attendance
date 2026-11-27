@@ -16,7 +16,11 @@ import { recordAuditLog } from './audit';
 import { getAdminDb } from './firebaseAdmin';
 import { getAttendancePolicy } from './policy';
 import { getSemesterById } from './semesters';
-import { fetchDocsInChunks, invalidateDashboardCache } from './summaries';
+import {
+  fetchDocsInChunks,
+  invalidateDashboardCache,
+  isStudentInSemesterRoster,
+} from './summaries';
 
 /**
  * Each student attendance record writes 2 documents atomically:
@@ -116,6 +120,12 @@ export async function processSingleUploadBatch(
     let alreadyMarkedCount = 0;
 
     for (const regNo of regNos) {
+      const rosterEntry = rosterMap.get(regNo);
+      // Strict semester isolation guard: never write attendance or summary for a student not in this semester's EXC roster
+      if (!isStudentInSemesterRoster(rosterEntry, uploadJob.semesterId)) {
+        continue;
+      }
+
       const attendanceId = buildAttendanceDocId(uploadJob.eventId, regNo);
       if (existingAttendance.has(attendanceId)) {
         alreadyMarkedCount += 1;
@@ -140,10 +150,10 @@ export async function processSingleUploadBatch(
 
       writeBatch.create(db.collection('attendance').doc(attendanceId), attendanceRecord);
 
-      // 2) Atomically update materialized student summary doc for O(1) dashboard reads
+      // 2) Atomically update materialized student summary doc for THIS semester ONLY (never modifies studentRoster!)
       const summaryId = buildStudentSummaryDocId(uploadJob.semesterId, regNo);
       const prevSummary = existingSummaries.get(summaryId);
-      const rosterEntry = rosterMap.get(regNo);
+      const semFac = rosterEntry?.semesterFaculties?.[uploadJob.semesterId];
 
       const nextEventsAttended = (prevSummary?.eventsAttended ?? 0) + 1;
       const nextTotalHours =
@@ -160,11 +170,16 @@ export async function processSingleUploadBatch(
         summaryId,
         registrationNumber: regNo,
         studentName: prevSummary?.studentName ?? rosterEntry?.studentName ?? '',
+        programme: prevSummary?.programme ?? rosterEntry?.programme ?? '',
         email: prevSummary?.email ?? rosterEntry?.email ?? '',
+        facultyId: prevSummary?.facultyId || semFac?.facultyId || rosterEntry?.facultyId || '',
+        facultyName:
+          prevSummary?.facultyName || semFac?.facultyName || rosterEntry?.facultyName || '',
         department: prevSummary?.department ?? rosterEntry?.department ?? '',
         academicYear: prevSummary?.academicYear ?? rosterEntry?.academicYear ?? '',
         semesterId: uploadJob.semesterId,
         semesterName,
+        enrolledInRoster: true,
         isActive: rosterEntry ? rosterEntry.isActive !== false : true,
         isVerified: prevSummary?.isVerified ?? Boolean(rosterEntry?.linkedUid),
         linkedUid: prevSummary?.linkedUid ?? rosterEntry?.linkedUid ?? null,

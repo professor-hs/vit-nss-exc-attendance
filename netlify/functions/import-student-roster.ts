@@ -36,6 +36,7 @@ import {
   ensureSummaryDocsForRosterBatch,
   fetchDocsInChunks,
   invalidateDashboardCache,
+  isStudentInSemesterRoster,
   syncVerificationToStudentSummaries,
 } from './lib/summaries';
 
@@ -206,73 +207,62 @@ export const handler: Handler = async (event) => {
         });
       }
 
-      // Non-Fall Semesters: query indexed `studentSummaries` scoped cleanly to this semesterId
-      let sumQuery: FirebaseFirestore.Query = db
-        .collection('studentSummaries')
-        .where('semesterId', '==', semesterId);
+      // Non-Fall Semesters: read strictly EXC students officially registered in this semester's roster
+      // (never mixes Fall students or stray attendance-only summary docs!)
+      const [byArraySnap, byDirectSnap] = await Promise.all([
+        db.collection('studentRoster').where('semesterIds', 'array-contains', semesterId).get(),
+        db.collection('studentRoster').where('semesterId', '==', semesterId).get(),
+      ]);
 
-      if (facultyId && facultyId !== 'all') {
-        sumQuery = sumQuery.where('facultyId', '==', facultyId);
+      const mergedByReg = new Map<string, StudentRosterEntry>();
+      for (const doc of [...byArraySnap.docs, ...byDirectSnap.docs]) {
+        const data = doc.data() as StudentRosterEntry;
+        if (!isStudentInSemesterRoster(data, semesterId)) continue;
+        const semFac = data.semesterFaculties?.[semesterId];
+        mergedByReg.set(doc.id, {
+          ...data,
+          registrationNumber: doc.id,
+          semesterId,
+          facultyId: semFac?.facultyId ?? (data.semesterId === semesterId ? data.facultyId : '') ?? '',
+          facultyName:
+            semFac?.facultyName ?? (data.semesterId === semesterId ? data.facultyName : '') ?? '',
+        });
       }
 
+      let filtered = Array.from(mergedByReg.values());
+      if (facultyId && facultyId !== 'all') {
+        filtered = filtered.filter((s) => s.facultyId === facultyId);
+      }
       if (search) {
         if (isEmailSearch) {
           const lower = search.toLowerCase();
-          sumQuery = sumQuery
-            .where('email', '>=', lower)
-            .where('email', '<=', `${lower}\uf8ff`)
-            .orderBy('email', 'asc');
+          filtered = filtered.filter((s) => (s.email || '').toLowerCase().startsWith(lower));
         } else {
           const upper = normalizeRegistrationNumber(search);
-          sumQuery = sumQuery
-            .where('registrationNumber', '>=', upper)
-            .where('registrationNumber', '<=', `${upper}\uf8ff`)
-            .orderBy('registrationNumber', 'asc');
+          filtered = filtered.filter((s) => s.registrationNumber.startsWith(upper));
         }
-      } else {
-        sumQuery = sumQuery.orderBy('registrationNumber', 'asc');
       }
 
-      const countSnap = await sumQuery.count().get();
-      if (cursorValues && cursorValues.length === 1) {
-        sumQuery = sumQuery.startAfter(cursorValues[0]);
-      }
+      filtered.sort((a, b) =>
+        isEmailSearch
+          ? (a.email || '').localeCompare(b.email || '')
+          : a.registrationNumber.localeCompare(b.registrationNumber)
+      );
 
-      const sumSnap = await sumQuery.limit(pageSize + 1).get();
-      const hasMore = sumSnap.docs.length > pageSize;
-      const pageDocs = hasMore ? sumSnap.docs.slice(0, pageSize) : sumSnap.docs;
-
-      const roster: StudentRosterEntry[] = pageDocs.map((doc) => {
-        const s = doc.data() as StudentSummaryDoc;
-        return {
-          registrationNumber: s.registrationNumber,
-          studentName: s.studentName || '',
-          programme: s.programme || '',
-          email: s.email || '',
-          facultyId: s.facultyId || '',
-          facultyName: s.facultyName || '',
-          department: s.department || '',
-          academicYear: s.academicYear || '',
-          semesterId: s.semesterId,
-          isActive: s.isActive !== false,
-          linkedUid: s.linkedUid ?? null,
-          importedAt: s.lastUpdated || '',
-          importedBy: '',
-          updatedAt: s.lastUpdated || '',
-        };
-      });
-
-      const lastItem = roster[roster.length - 1];
-      const nextCursor =
-        hasMore && lastItem
-          ? encodeCursor([isEmailSearch ? lastItem.email : lastItem.registrationNumber])
-          : null;
+      const offset =
+        cursorValues && typeof cursorValues[0] === 'number' && cursorValues[0] >= 0
+          ? cursorValues[0]
+          : 0;
+      const totalCount = filtered.length;
+      const roster = filtered.slice(offset, offset + pageSize);
+      const hasMore = offset + pageSize < totalCount;
+      const nextCursor = hasMore ? encodeCursor([offset + pageSize]) : null;
 
       return jsonResponse(200, {
         roster,
         faculties,
         semesterId,
-        totalCount: countSnap.data().count,
+        totalCount,
         pageSize,
         nextCursor,
         hasMore,

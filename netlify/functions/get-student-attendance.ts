@@ -1,5 +1,5 @@
 import type { Handler } from '@netlify/functions';
-import type { AttendanceRecord, NssEvent } from '../../shared/types';
+import type { AttendanceRecord, NssEvent, StudentRosterEntry } from '../../shared/types';
 import {
   isValidVitRegistrationNumber,
   normalizeRegistrationNumber,
@@ -8,6 +8,7 @@ import { authenticateRequest } from './lib/authMiddleware';
 import { decodeCursor, encodeCursor } from './lib/cursor';
 import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, HttpError, jsonResponse, requireMethod } from './lib/http';
+import { isStudentInSemesterRoster } from './lib/summaries';
 
 /**
  * Student Attendance Endpoint (Present + Absent Events):
@@ -59,15 +60,38 @@ export const handler: Handler = async (event) => {
     }
 
     const db = getAdminDb();
-    if (!authCtx.isAdmin) {
-      const rosterSnap = await db.collection('studentRoster').doc(targetRegNo).get();
-      if (!rosterSnap.exists) {
-        throw new HttpError(
-          404,
-          'This registration number was not found in NSS EXC student database. Please contact your NSS Student coordinator.',
-          'NOT_FOUND_IN_ROSTER'
-        );
-      }
+    const rosterSnap = await db.collection('studentRoster').doc(targetRegNo).get();
+    if (!rosterSnap.exists && !authCtx.isAdmin) {
+      throw new HttpError(
+        404,
+        'This registration number was not found in NSS EXC student database. Please contact your NSS Student coordinator.',
+        'NOT_FOUND_IN_ROSTER'
+      );
+    }
+
+    const rosterEntry = rosterSnap.exists
+      ? (rosterSnap.data() as StudentRosterEntry)
+      : undefined;
+
+    // Strict semester isolation: if student is NOT registered in the requested semester's EXC roster,
+    // return an empty attendance list without pulling or mixing records from other semesters.
+    if (
+      semesterIdParam &&
+      semesterIdParam !== 'all' &&
+      !isStudentInSemesterRoster(rosterEntry, semesterIdParam)
+    ) {
+      return jsonResponse(200, {
+        registrationNumber: targetRegNo,
+        records: [],
+        totalRecords: 0,
+        presentCount: 0,
+        absentCount: 0,
+        totalCreditHours: 0,
+        totalPossibleCreditHours: 0,
+        pageSize,
+        nextCursor: null,
+        hasMore: false,
+      });
     }
     let attQuery: FirebaseFirestore.Query = db
       .collection('attendance')
