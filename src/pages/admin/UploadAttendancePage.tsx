@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { doc, onSnapshot } from 'firebase/firestore';
 import type {
   AttendanceUploadLog,
   AttendanceUploadPreview,
   NssEvent,
+  SemesterRecord,
 } from '@shared/types';
 import { parseManualRegistrationNumbers } from '@shared/validation';
 import { AlertBanner } from '@/components/common/AlertBanner';
@@ -18,6 +19,7 @@ import {
 import { LoadingScreen } from '@/components/common/LoadingScreen';
 import { EventStatusBadge } from '@/components/common/StatusBadge';
 import { AdminLayout } from '@/components/layout/AdminLayout';
+import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { downloadExcelTemplate, parseExcelFile } from '@/lib/excel';
 import { firestoreDb } from '@/lib/firebase';
@@ -28,8 +30,14 @@ import {
 } from '@/lib/format';
 
 export function UploadAttendancePage() {
+  const { policy, semesters: initialSemesters } = useAuth();
   const [searchParams] = useSearchParams();
+  const initializedFromQueryRef = useRef(false);
 
+  const [semesters, setSemesters] = useState<SemesterRecord[]>(initialSemesters);
+  const [selectedSemesterId, setSelectedSemesterId] = useState(
+    policy.activeSemesterId || 'fall_2026_27'
+  );
   const [events, setEvents] = useState<NssEvent[]>([]);
   const [recentUploads, setRecentUploads] = useState<AttendanceUploadLog[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(true);
@@ -51,30 +59,58 @@ export function UploadAttendancePage() {
   const loadInitialData = useCallback(async () => {
     setLoadingEvents(true);
     try {
-      const [eventsRes, uploadsRes] = await Promise.all([
+      const [eventsRes, uploadsRes, semestersRes] = await Promise.all([
         api.listEvents(),
         api.getUploadStatus(),
+        api.listSemesters(),
       ]);
       const activeEvents = eventsRes.events.filter((e) => e.status !== 'Archived');
       setEvents(activeEvents);
       setRecentUploads(uploadsRes.uploads ?? []);
+      if (semestersRes.semesters?.length) {
+        setSemesters(semestersRes.semesters);
+      }
 
       const queryEventId = searchParams.get('eventId');
-      if (queryEventId && activeEvents.some((e) => e.eventId === queryEventId)) {
-        setSelectedEventId(queryEventId);
-      } else if (activeEvents.length > 0 && !selectedEventId) {
-        setSelectedEventId(activeEvents[0].eventId);
+      if (!initializedFromQueryRef.current && queryEventId) {
+        const matched = activeEvents.find((e) => e.eventId === queryEventId);
+        if (matched) {
+          initializedFromQueryRef.current = true;
+          setSelectedSemesterId(matched.semesterId || policy.activeSemesterId || 'fall_2026_27');
+          setSelectedEventId(matched.eventId);
+          return;
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load events.');
     } finally {
       setLoadingEvents(false);
     }
-  }, [searchParams, selectedEventId]);
+  }, [searchParams, policy.activeSemesterId]);
 
   useEffect(() => {
     void loadInitialData();
   }, [loadInitialData]);
+
+  const semesterEvents = events.filter(
+    (e) => (e.semesterId || 'fall_2026_27') === selectedSemesterId
+  );
+
+  // Keep selectedEventId synced whenever the selected semester or events list changes
+  useEffect(() => {
+    if (loadingEvents) return;
+    if (semesterEvents.length === 0) {
+      if (selectedEventId !== '') setSelectedEventId('');
+      return;
+    }
+    if (!semesterEvents.some((e) => e.eventId === selectedEventId)) {
+      setSelectedEventId(semesterEvents[0].eventId);
+    }
+  }, [loadingEvents, selectedSemesterId, semesterEvents, selectedEventId]);
+
+  const semesterUploads = recentUploads.filter(
+    (u) => !u.semesterId || u.semesterId === selectedSemesterId
+  );
 
   // Targeted real-time listener ONLY on the active upload job document
   useEffect(() => {
@@ -101,7 +137,8 @@ export function UploadAttendancePage() {
     return () => unsubscribe();
   }, [activeJob?.uploadId, activeJob?.uploadStatus]);
 
-  const selectedEvent = events.find((e) => e.eventId === selectedEventId) ?? null;
+  const selectedEvent = semesterEvents.find((e) => e.eventId === selectedEventId) ?? null;
+  const selectedSemesterObj = semesters.find((s) => s.semesterId === selectedSemesterId) ?? null;
 
   const getCurrentRegistrationNumbers = (): string[] =>
     method === 'manual' ? parseManualRegistrationNumbers(manualText) : csvRegNos;
@@ -366,37 +403,80 @@ export function UploadAttendancePage() {
 
         {loadingEvents ? (
           <LoadingScreen fullPage={false} message="Loading NSS events…" />
-        ) : events.length === 0 ? (
-          <AlertBanner
-            variant="warning"
-            title="No Active Events"
-            message="Create and publish an event under Events Management before recording attendance."
-          />
         ) : (
           <>
-            {/* Event Selector */}
+            {/* Semester & Event Selector */}
             <div className="card-padded space-y-4">
-              <div>
-                <label htmlFor="eventSelector" className="label-text">
-                  1. Select NSS Event
-                </label>
-                <select
-                  id="eventSelector"
-                  value={selectedEventId}
-                  onChange={(e) => {
-                    setSelectedEventId(e.target.value);
-                    setPreview(null);
-                  }}
-                  disabled={runningJob}
-                  className="input-field max-w-xl font-medium"
-                >
-                  {events.map((evt) => (
-                    <option key={evt.eventId} value={evt.eventId}>
-                      {evt.eventName} — {formatEventDate(evt.eventDate)} ({evt.creditHours} EXC hrs)
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+                <div className="md:col-span-4">
+                  <label htmlFor="attendanceSemesterSelector" className="label-text">
+                    1. Select Semester
+                  </label>
+                  <select
+                    id="attendanceSemesterSelector"
+                    value={selectedSemesterId}
+                    onChange={(e) => {
+                      setSelectedSemesterId(e.target.value);
+                      setPreview(null);
+                      setActiveJob(null);
+                      setError(null);
+                    }}
+                    disabled={runningJob}
+                    className="input-field font-medium"
+                  >
+                    {semesters.map((sem) => (
+                      <option key={sem.semesterId} value={sem.semesterId}>
+                        {sem.semesterName} {sem.status === 'Active' ? '(Active)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="md:col-span-8">
+                  <label htmlFor="eventSelector" className="label-text">
+                    2. Select NSS Event
+                  </label>
+                  <select
+                    id="eventSelector"
+                    value={selectedEventId}
+                    onChange={(e) => {
+                      setSelectedEventId(e.target.value);
+                      setPreview(null);
+                    }}
+                    disabled={runningJob || semesterEvents.length === 0}
+                    className="input-field font-medium disabled:opacity-60"
+                  >
+                    {semesterEvents.length === 0 ? (
+                      <option value="">
+                        No events created in {selectedSemesterObj?.semesterName ?? selectedSemesterId}
+                      </option>
+                    ) : (
+                      semesterEvents.map((evt) => (
+                        <option key={evt.eventId} value={evt.eventId}>
+                          {evt.eventName} — {formatEventDate(evt.eventDate)} ({evt.creditHours} EXC
+                          hrs)
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
               </div>
+
+              {semesterEvents.length === 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-bg px-4 py-3 text-xs text-warning">
+                  <span>
+                    No active events found for{' '}
+                    <strong>{selectedSemesterObj?.semesterName ?? selectedSemesterId}</strong>.
+                    Create an event for this semester before uploading attendance.
+                  </span>
+                  <Link
+                    to="/admin/events?new=1"
+                    className="rounded-md border border-warning-border bg-surface px-2.5 py-1 font-medium text-ink hover:bg-canvas"
+                  >
+                    + Create Event
+                  </Link>
+                </div>
+              )}
 
               {selectedEvent && (
                 <div className="grid grid-cols-1 gap-3 rounded-lg border border-line bg-canvas p-4 text-sm sm:grid-cols-4">
@@ -543,7 +623,7 @@ export function UploadAttendancePage() {
                 <button
                   type="button"
                   onClick={() => void handlePreview()}
-                  disabled={previewing || runningJob}
+                  disabled={previewing || runningJob || !selectedEventId}
                   className="btn-primary"
                 >
                   {previewing ? (
@@ -700,10 +780,12 @@ export function UploadAttendancePage() {
             )}
 
             {/* Recent Jobs Table */}
-            {recentUploads.length > 0 && (
+            {semesterUploads.length > 0 && (
               <div className="card overflow-hidden">
                 <div className="border-b border-line px-6 py-4">
-                  <h2 className="text-sm font-semibold text-ink">Upload History</h2>
+                  <h2 className="text-sm font-semibold text-ink">
+                    Upload History ({selectedSemesterObj?.semesterName ?? selectedSemesterId})
+                  </h2>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="min-w-full divide-y divide-line text-xs">
@@ -719,7 +801,7 @@ export function UploadAttendancePage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line bg-surface">
-                      {recentUploads.map((job) => (
+                      {semesterUploads.map((job) => (
                         <tr key={job.uploadId} className="hover:bg-canvas/60">
                           <td className="px-5 py-3 font-medium text-ink">
                             {job.eventName || job.eventId}
