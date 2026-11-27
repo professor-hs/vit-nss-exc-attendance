@@ -3,12 +3,10 @@ import type { NssEvent } from '../../shared/types';
 import { authenticateRequest } from './lib/authMiddleware';
 import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, jsonResponse, requireMethod } from './lib/http';
-import { ensureSemesterExcReconciled } from './lib/summaries';
 
 /**
  * Scalable event listing:
  * Uses maintained EXC-only `attendanceCount` and `totalHoursDistributed` on each event document.
- * Automatically reconciles any legacy non-EXC / cross-semester attendance pollution once per semester.
  */
 export const handler: Handler = async (event) => {
   try {
@@ -18,10 +16,6 @@ export const handler: Handler = async (event) => {
 
     const statusParam = event.queryStringParameters?.status?.trim();
     const semesterIdParam = event.queryStringParameters?.semesterId?.trim().toLowerCase();
-
-    if (authCtx.isAdmin) {
-      await ensureSemesterExcReconciled(semesterIdParam || 'all');
-    }
 
     let query: FirebaseFirestore.Query = db.collection('events');
 

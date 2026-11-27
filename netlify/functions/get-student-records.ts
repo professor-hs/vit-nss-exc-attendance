@@ -17,7 +17,6 @@ import { handleError, jsonResponse, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
 import { getSemesterById } from './lib/semesters';
 import {
-  ensureSemesterExcReconciled,
   fetchDocsInChunks,
   isStudentInSemesterRoster,
 } from './lib/summaries';
@@ -51,7 +50,6 @@ export const handler: Handler = async (event) => {
     const cursorValues = decodeCursor(event.queryStringParameters?.cursor);
 
     const db = getAdminDb();
-    await ensureSemesterExcReconciled(semesterId);
     const semesterDoc = await getSemesterById(semesterId);
     const eligibleEventCount = semesterDoc?.eligibleEventCount ?? 0;
 

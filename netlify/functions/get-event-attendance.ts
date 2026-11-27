@@ -10,7 +10,6 @@ import { decodeCursor, encodeCursor } from './lib/cursor';
 import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, HttpError, jsonResponse, requireMethod } from './lib/http';
 import {
-  ensureSemesterExcReconciled,
   fetchDocsInChunks,
   isStudentInSemesterRoster,
 } from './lib/summaries';
@@ -43,8 +42,6 @@ export const handler: Handler = async (event) => {
     const eventSnap = await db.collection('events').doc(eventId).get();
     const eventData = eventSnap.exists ? (eventSnap.data() as NssEvent) : null;
     const eventSemesterId = (eventData?.semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
-
-    await ensureSemesterExcReconciled(eventSemesterId);
 
     const resolveFacultyName = (stu: StudentRosterEntry | undefined): string => {
       if (!stu) return '';

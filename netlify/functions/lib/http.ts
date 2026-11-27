@@ -93,6 +93,49 @@ export function handleError(err: unknown): HandlerResponse {
   }
 
   console.error('[NSS API Error]', err);
+
+  const errCode =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? (err as { code?: unknown }).code
+      : undefined;
+  const errMsg = err instanceof Error ? err.message : '';
+
+  if (
+    errCode === 8 ||
+    errCode === 'resource-exhausted' ||
+    /RESOURCE_EXHAUSTED|Quota exceeded/i.test(errMsg)
+  ) {
+    return jsonResponse(429, {
+      error:
+        'Firebase Firestore daily free-tier quota has been reached. Quota resets automatically at 1:30 PM IST (midnight Pacific Time). Please try again after the reset.',
+      code: 'FIRESTORE_QUOTA_EXCEEDED',
+    });
+  }
+
+  if (
+    errCode === 4 ||
+    errCode === 14 ||
+    errCode === 'deadline-exceeded' ||
+    errCode === 'unavailable' ||
+    /DEADLINE_EXCEEDED|UNAVAILABLE|ETIMEDOUT|ECONNRESET/i.test(errMsg)
+  ) {
+    return jsonResponse(503, {
+      error: 'Database request timed out or is temporarily unavailable. Please try again in a few seconds.',
+      code: 'DATABASE_TEMPORARILY_UNAVAILABLE',
+    });
+  }
+
+  if (
+    errCode === 9 ||
+    errCode === 'failed-precondition' ||
+    /requires an index/i.test(errMsg)
+  ) {
+    return jsonResponse(503, {
+      error: 'A required database index is missing or still building. Please try again in a minute.',
+      code: 'FIRESTORE_INDEX_REQUIRED',
+    });
+  }
+
   const message =
     err instanceof Error && err.message.includes('Firebase Admin SDK credentials')
       ? err.message

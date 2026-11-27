@@ -13,10 +13,7 @@ import { getAdminDb } from './lib/firebaseAdmin';
 import { excelResponse, handleError, HttpError, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
 import { getSemesterById } from './lib/semesters';
-import {
-  ensureSemesterExcReconciled,
-  isStudentInSemesterRoster,
-} from './lib/summaries';
+import { isStudentInSemesterRoster } from './lib/summaries';
 
 type ExportType = 'complete' | 'event-wise' | 'student-wise' | 'credit-summary';
 
@@ -75,8 +72,6 @@ export const handler: Handler = async (event) => {
 
     const db = getAdminDb();
     const dateTag = new Date().toISOString().slice(0, 10);
-
-    await ensureSemesterExcReconciled(semesterIdParam);
 
     await recordAuditLog({
       action: 'REPORT_EXPORTED',

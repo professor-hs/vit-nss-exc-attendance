@@ -812,14 +812,16 @@ export const handler: Handler = async (event) => {
       candidates.map((c) => c.registrationNumber)
     );
 
-    const existingEmailSnap = await db.collection('studentRoster').select('email').get();
     const existingRegByEmail = new Map<string, string>();
-    existingEmailSnap.docs.forEach((doc) => {
-      const email = doc.get('email') as string | undefined;
-      if (email) {
-        existingRegByEmail.set(normalizeEmail(email), doc.id);
-      }
-    });
+    if (candidates.some((c) => Boolean(c.email))) {
+      const existingEmailSnap = await db.collection('studentRoster').select('email').get();
+      existingEmailSnap.docs.forEach((doc) => {
+        const email = doc.get('email') as string | undefined;
+        if (email) {
+          existingRegByEmail.set(normalizeEmail(email), doc.id);
+        }
+      });
+    }
 
     const validEntries: Array<{
       registrationNumber: string;

@@ -62,6 +62,16 @@ describe('HTTP Response & Error Serialization', () => {
     const genericRes = handleError(new Error('Database connection string leaked'));
     expect(genericRes.statusCode).toBe(500);
     expect(JSON.parse(genericRes.body ?? '{}').error).not.toContain('connection string');
+
+    const quotaErr = Object.assign(new Error('8 RESOURCE_EXHAUSTED: Quota exceeded.'), { code: 8 });
+    const quotaRes = handleError(quotaErr);
+    expect(quotaRes.statusCode).toBe(429);
+    expect(JSON.parse(quotaRes.body ?? '{}').code).toBe('FIRESTORE_QUOTA_EXCEEDED');
+
+    const timeoutErr = Object.assign(new Error('4 DEADLINE_EXCEEDED'), { code: 4 });
+    const timeoutRes = handleError(timeoutErr);
+    expect(timeoutRes.statusCode).toBe(503);
+    expect(JSON.parse(timeoutRes.body ?? '{}').code).toBe('DATABASE_TEMPORARILY_UNAVAILABLE');
   });
 });
 

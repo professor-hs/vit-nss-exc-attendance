@@ -57,7 +57,8 @@ export function getAdminDb(): Firestore {
   if (adminDb) return adminDb;
   const db = getFirestore(getAdminApp());
   try {
-    db.settings({ ignoreUndefinedProperties: true });
+    // Use HTTP/REST transport on serverless AWS Lambda (Node 24) to avoid gRPC channel freezes & cold-start timeouts
+    db.settings({ ignoreUndefinedProperties: true, preferRest: true });
   } catch {
     // Ignore if Firestore settings were already initialized in this runtime instance
   }

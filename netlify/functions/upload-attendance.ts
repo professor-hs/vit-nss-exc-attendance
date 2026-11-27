@@ -36,7 +36,6 @@ import { getAttendancePolicy } from './lib/policy';
 import { enforceRateLimit } from './lib/rateLimit';
 import { getSemesterById } from './lib/semesters';
 import {
-  ensureSemesterExcReconciled,
   fetchDocsInChunks,
   invalidateDashboardCache,
   isStudentInSemesterRoster,
@@ -117,7 +116,6 @@ async function validateAttendanceList(eventId: string, rawList: string[]) {
 
   const eventSemesterId = (nssEvent.semesterId || DEFAULT_SEMESTER_ID).trim().toLowerCase();
   const eventSemesterLabel = nssEvent.semester || eventSemesterId;
-  await ensureSemesterExcReconciled(eventSemesterId);
 
   const [rosterMap, existingAttendanceMap] = await Promise.all([
     fetchDocsInChunks<StudentRosterEntry>('studentRoster', candidateRegNos),

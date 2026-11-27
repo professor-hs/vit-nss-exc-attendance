@@ -61,7 +61,9 @@ export async function authenticateRequest(
 
   let decodedToken: DecodedIdToken;
   try {
-    decodedToken = await auth.verifyIdToken(idToken, true);
+    // Local RS256 JWT verification avoids an extra Identity Toolkit round-trip per call;
+    // admin revocation is still enforced immediately via live Firestore `adminAccess` checks below.
+    decodedToken = await auth.verifyIdToken(idToken);
   } catch {
     throw new HttpError(
       401,

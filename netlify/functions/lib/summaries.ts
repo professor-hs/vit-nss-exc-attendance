@@ -709,16 +709,16 @@ export async function ensureSemesterExcReconciled(semesterId?: string): Promise<
         await reconcileSemesterExcAttendance(semId, policy);
         updatedMap[semId] = EXC_ATTENDANCE_SYNC_VERSION;
         reconciledSemestersInMemory.add(semId);
+        // Persist progress per semester immediately so interrupted runs never repeat completed semesters
+        await syncRef.set(
+          {
+            version: EXC_ATTENDANCE_SYNC_VERSION,
+            reconciledSemesters: updatedMap,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
       }
-
-      await syncRef.set(
-        {
-          version: EXC_ATTENDANCE_SYNC_VERSION,
-          reconciledSemesters: updatedMap,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
     } else {
       targetSemesters.forEach((semId) => reconciledSemestersInMemory.add(semId));
     }
@@ -751,11 +751,8 @@ export async function computeAdminDashboardData(params: {
   const { semesterId, policy, dateFrom, dateTo } = params;
   const isFilteredByDate = Boolean(dateFrom || dateTo);
 
-  // Ensure any legacy non-EXC / cross-semester attendance pollution is reconciled once
-  await ensureSemesterExcReconciled(semesterId);
-
-  // Use short-lived cached stats doc when no date filter is applied and not force-refreshing
-  const DASHBOARD_CACHE_VERSION = 4;
+  // Use cached stats doc (10-minute TTL; invalidated immediately on any mutation)
+  const DASHBOARD_CACHE_VERSION = 5;
   if (!isFilteredByDate && !params.forceRefresh) {
     const cacheSnap = await db.collection('dashboardStats').doc(semesterId).get();
     if (cacheSnap.exists) {
@@ -764,7 +761,7 @@ export async function computeAdminDashboardData(params: {
       if (
         cached.cacheVersion === DASHBOARD_CACHE_VERSION &&
         Number.isFinite(ageMs) &&
-        ageMs < 60_000
+        ageMs < 600_000
       ) {
         return cached;
       }
@@ -838,40 +835,11 @@ export async function computeAdminDashboardData(params: {
     excAttendanceRecordsCount += attended;
   });
 
-  // Compute exact per-event EXC student attendance counts (filtering out any non-EXC records)
-  const excCountByEventId = new Map<string, number>();
-  let usedFilteredEventCounts = false;
-
-  if (semesterId !== 'ALL') {
-    if (totalRegisteredStudents === 0) {
-      usedFilteredEventCounts = true;
-    } else {
-      try {
-        const attSnap = await db
-          .collection('attendance')
-          .where('semesterId', '==', semesterId)
-          .select('eventId', 'registrationNumber')
-          .get();
-        attSnap.docs.forEach((doc) => {
-          const regNo = normalizeRegistrationNumber(
-            (doc.get('registrationNumber') as string | undefined) || ''
-          );
-          const evtId = (doc.get('eventId') as string | undefined) || '';
-          if (!evtId || !registeredRegNos.has(regNo)) return;
-          excCountByEventId.set(evtId, (excCountByEventId.get(evtId) ?? 0) + 1);
-        });
-        usedFilteredEventCounts = true;
-      } catch (attErr) {
-        console.warn('[AdminDashboard] Event EXC attendee filter fallback:', attErr);
-      }
-    }
-  }
-
+  // Use maintained EXC-only `evt.attendanceCount` directly (ZERO full `attendance` scans!)
   const eventParticipation = events
     .map((evt) => {
-      const attendees = usedFilteredEventCounts
-        ? (excCountByEventId.get(evt.eventId) ?? 0)
-        : evt.attendanceCount || 0;
+      const attendees =
+        semesterId !== 'ALL' && totalRegisteredStudents === 0 ? 0 : evt.attendanceCount || 0;
       return {
         eventId: evt.eventId,
         eventName: evt.eventName,
@@ -887,18 +855,15 @@ export async function computeAdminDashboardData(params: {
     .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
 
   const totalAttendanceEntries =
-    semesterId === 'ALL'
+    semesterId === 'ALL' || isFilteredByDate
       ? eventParticipation.reduce((s, e) => s + e.attendees, 0)
-      : usedFilteredEventCounts
-        ? eventParticipation.reduce((s, e) => s + e.attendees, 0)
-        : excAttendanceRecordsCount;
+      : excAttendanceRecordsCount;
 
   const recentEvents = [...events]
     .map((evt) => ({
       ...evt,
-      attendanceCount: usedFilteredEventCounts
-        ? (excCountByEventId.get(evt.eventId) ?? 0)
-        : evt.attendanceCount || 0,
+      attendanceCount:
+        semesterId !== 'ALL' && totalRegisteredStudents === 0 ? 0 : evt.attendanceCount || 0,
     }))
     .sort((a, b) => b.eventDate.localeCompare(a.eventDate))
     .slice(0, 8);
