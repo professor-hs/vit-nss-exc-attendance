@@ -21,7 +21,7 @@ const PUBLIC_NAV_LINKS = [
   { to: '/', label: 'Home', end: true },
   { to: '/about', label: 'About Us' },
   { to: '/contact', label: 'Contact Us' },
-  { to: '/admin/login', label: 'Administrator Access' },
+  { to: '/admin/login', label: 'Administrator Login' },
 ];
 
 const FOOTER_LINKS = [
@@ -43,11 +43,10 @@ export function PublicFooter() {
           {/* Website Identity */}
           <div className="space-y-2 md:col-span-5">
             <p className="text-sm font-semibold text-ink">
-              Service to the Society · NSS EXC Attendance
+              NSS EXC Attendance Management System
             </p>
             <p className="text-xs leading-relaxed text-muted">
-              A student-focused National Service Scheme (NSS) EXC attendance and credit-hour
-              tracking platform. &ldquo;Not Me, But You&rdquo;
+              Service to the Society · &ldquo;Not Me, But You&rdquo;
             </p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 text-xs text-muted">
               <a
@@ -94,17 +93,10 @@ export function PublicFooter() {
                   {item.label}
                 </Link>
               ))}
-              <Link
-                to="/admin/login"
-                className="transition-colors hover:text-ink"
-              >
-                Administrator Access
-              </Link>
             </nav>
 
             <p className="mt-6 text-xs text-subtle md:mt-4">
-              &copy; {currentYear} Service to the Society – NSS EXC Attendance Management System.
-              All rights reserved.
+              &copy; {currentYear} NSS EXC Attendance Management System. All rights reserved.
             </p>
           </div>
         </div>
@@ -115,7 +107,7 @@ export function PublicFooter() {
 
 export function PublicLayout({
   children,
-  subtitle = 'National Service Scheme',
+  subtitle = 'Service to the Society',
   headerAction,
 }: PublicLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -158,7 +150,7 @@ export function PublicLayout({
           <div className="hidden items-center gap-3 md:flex">
             {headerAction ?? (
               <Link to="/" className="btn-primary px-4 py-2 text-xs">
-                Student Sign In
+                Student Login
               </Link>
             )}
           </div>
@@ -197,7 +189,7 @@ export function PublicLayout({
                 onClick={() => setMobileMenuOpen(false)}
                 className="rounded-lg px-2 py-1.5 hover:text-ink"
               >
-                Administrator Access
+                Administrator Login
               </Link>
               {headerAction && <div className="pt-2">{headerAction}</div>}
             </nav>
@@ -205,7 +197,7 @@ export function PublicLayout({
         )}
       </header>
 
-      <main id="main-content" className="flex-1">
+      <main id="main-content" className="flex flex-1 flex-col">
         {children}
       </main>
 

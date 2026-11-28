@@ -8,7 +8,7 @@ import { usePageSeo } from '@/lib/seo';
 
 export function AdminLoginPage() {
   usePageSeo({
-    title: 'Administrator Sign In | NSS EXC Attendance',
+    title: 'Administrator Login | NSS EXC Attendance Management System',
     description: 'Restricted sign-in portal for authorized NSS administrators and coordinators.',
     canonicalPath: '/admin/login',
     noIndex: true,
@@ -54,7 +54,7 @@ export function AdminLoginPage() {
             Authorized Personnel Only
           </p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
-            Administrator Sign In
+            Administrator Login
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-subtle">
             Sign in with your authorized NSS coordinator, board member, or faculty Google account.

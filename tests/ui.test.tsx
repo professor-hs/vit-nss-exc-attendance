@@ -11,8 +11,8 @@ import { LandingPage } from '../src/pages/LandingPage';
 import { PrivacyPolicyPage } from '../src/pages/PrivacyPolicyPage';
 import { TermsOfServicePage } from '../src/pages/TermsOfServicePage';
 
-describe('Public Pages & Route Protection UI', () => {
-  it('renders Apple-inspired VIT NSS landing page hero, preview, and complete footer links', () => {
+describe('Public Pages, Branding Cleanup & Route Protection UI', () => {
+  it('renders clean focused login page without dashboard preview, FAQ, or VIT branding', () => {
     render(
       <AuthProvider>
         <MemoryRouter>
@@ -21,19 +21,32 @@ describe('Public Pages & Route Protection UI', () => {
       </AuthProvider>
     );
 
-    expect(screen.getByRole('heading', { name: /Your NSS journey\./i })).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: /Student Sign In/i })
+      screen.getByRole('heading', { name: /NSS EXC Attendance Management System/i, level: 1 })
     ).toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: /Administrator Access/i }).length).toBeGreaterThan(
-      0
-    );
-    expect(screen.queryByText(/Illustrative interface preview/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Frequently asked questions/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Fall Semester 2026–27/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Service to the Society/i).length).toBeGreaterThan(0);
+    expect(
+      screen.getByText(
+        /Access your NSS attendance records and track your EXC credit hours through one convenient platform\./i
+      )
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Student Login/i }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('link', { name: /Administrator Login/i }).length).toBeGreaterThan(0);
 
-    // Required footer pages verified specifically inside <footer>
+    // Ensure removed preview & FAQ content is completely gone
+    expect(screen.queryByText(/Illustrative interface preview/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/23MID0000/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Blood Donation Camp/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/NSS Awareness Rally/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Community Cleanliness Drive/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Roster Verified/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Frequently asked questions/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Vellore Institute of Technology/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\bVIT\b/)).not.toBeInTheDocument();
+
+    // Required footer identity & all 6 required links verified inside <footer>
     const footer = screen.getByRole('contentinfo');
+    expect(within(footer).getByText(/^NSS EXC Attendance Management System$/i)).toBeInTheDocument();
     expect(within(footer).getByRole('link', { name: /^Home$/i })).toHaveAttribute('href', '/');
     expect(within(footer).getByRole('link', { name: /^About Us$/i })).toHaveAttribute(
       'href',
@@ -56,14 +69,13 @@ describe('Public Pages & Route Protection UI', () => {
       '/disclaimer'
     );
 
-    // Footer contact links & copyright year
     const emailLink = within(footer).getByRole('link', { name: /vitnss@vit\.ac\.in/i });
     expect(emailLink).toHaveAttribute('href', 'mailto:vitnss@vit.ac.in');
     const igLink = within(footer).getByRole('link', { name: /@nssvit_/i });
     expect(igLink).toHaveAttribute('href', 'https://www.instagram.com/nssvit_/');
     expect(within(footer).getByText(new RegExp(`${new Date().getFullYear()}`))).toBeInTheDocument();
 
-    // Cookie consent banner appears on public pages and dismisses cleanly
+    // Cookie consent banner dismisses cleanly
     const essentialBtn = screen.getByRole('button', { name: /Essential Only/i });
     expect(essentialBtn).toBeInTheDocument();
     fireEvent.click(essentialBtn);
@@ -98,17 +110,23 @@ describe('Public Pages & Route Protection UI', () => {
     );
 
     expect(screen.queryByText('Secret Admin Area')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /Administrator Sign In/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Administrator Login/i })).toBeInTheDocument();
   });
 
-  it('renders About Us, Contact Us (exact email, Instagram, phone), and Disclaimer pages', () => {
+  it('renders concise About Us, Contact Us (exact email, Instagram, phone), and Disclaimer pages', () => {
     const aboutRender = render(
       <MemoryRouter>
         <AboutUsPage />
       </MemoryRouter>
     );
     expect(screen.getByRole('heading', { name: /About Us/i, level: 1 })).toBeInTheDocument();
-    expect(screen.getByText(/EXC credit-hour/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /The NSS EXC Attendance Management System is a digital platform designed to simplify the tracking of NSS event participation and EXC attendance records\./i
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/DRAFT/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\bVIT\b/)).not.toBeInTheDocument();
     aboutRender.unmount();
 
     const contactRender = render(
@@ -117,6 +135,11 @@ describe('Public Pages & Route Protection UI', () => {
       </MemoryRouter>
     );
     expect(screen.getByRole('heading', { name: /Contact Us/i, level: 1 })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /For assistance, attendance-related queries, technical issues, or suggestions, contact us through:/i
+      )
+    ).toBeInTheDocument();
     const mailLinks = screen.getAllByRole('link', { name: /vitnss@vit\.ac\.in/i });
     expect(mailLinks.some((a) => a.getAttribute('href') === 'mailto:vitnss@vit.ac.in')).toBe(true);
     const instaLinks = screen.getAllByRole('link', { name: /@nssvit_/i });
@@ -135,9 +158,10 @@ describe('Public Pages & Route Protection UI', () => {
     expect(screen.getByRole('heading', { name: /Disclaimer/i, level: 1 })).toBeInTheDocument();
     expect(screen.queryByText(/DRAFT/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/REQUIRES INSTITUTIONAL REVIEW/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\bVIT\b/)).not.toBeInTheDocument();
   });
 
-  it('renders Terms and Conditions and Privacy Policy cleanly without draft markers', () => {
+  it('renders Terms and Conditions and Privacy Policy cleanly without draft markers or VIT branding', () => {
     const { unmount } = render(
       <MemoryRouter>
         <TermsOfServicePage />
@@ -148,6 +172,7 @@ describe('Public Pages & Route Protection UI', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/DRAFT/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/REQUIRES INSTITUTIONAL REVIEW/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\bVIT\b/)).not.toBeInTheDocument();
     unmount();
 
     render(
@@ -158,5 +183,6 @@ describe('Public Pages & Route Protection UI', () => {
     expect(screen.getByRole('heading', { name: /Privacy Policy/i, level: 1 })).toBeInTheDocument();
     expect(screen.queryByText(/DRAFT/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/REQUIRES INSTITUTIONAL REVIEW/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\bVIT\b/)).not.toBeInTheDocument();
   });
 });

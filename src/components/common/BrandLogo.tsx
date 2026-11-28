@@ -15,7 +15,7 @@ const sizeMap = {
 export function BrandLogo({
   size = 'md',
   showText = true,
-  subtitle = 'National Service Scheme · EXC',
+  subtitle = 'Service to the Society',
 }: BrandLogoProps) {
   const configuredUrl =
     (import.meta.env.VITE_NSS_LOGO_URL as string | undefined) || '/nss-emblem.svg';
@@ -41,7 +41,7 @@ export function BrandLogo({
       {showText && (
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold tracking-tight text-ink">
-            Service to the Society
+            NSS EXC Attendance
           </p>
           {subtitle && <p className="truncate text-xs text-subtle">{subtitle}</p>}
         </div>

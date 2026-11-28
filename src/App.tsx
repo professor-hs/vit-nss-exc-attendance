@@ -84,6 +84,7 @@ export function App() {
           <Routes>
             {/* Public Indexable Pages */}
             <Route path="/" element={<LandingPage />} />
+            <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/about" element={<AboutUsPage />} />
             <Route path="/contact" element={<ContactUsPage />} />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
