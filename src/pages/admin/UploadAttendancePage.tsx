@@ -52,6 +52,7 @@ export function UploadAttendancePage() {
 
   const [preview, setPreview] = useState<AttendanceUploadPreview | null>(null);
   const [activeJob, setActiveJob] = useState<AttendanceUploadLog | null>(null);
+  const [historyTab, setHistoryTab] = useState<'events' | 'logs'>('events');
   const [processingBatchIndex, setProcessingBatchIndex] = useState<number | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [runningJob, setRunningJob] = useState(false);
@@ -63,7 +64,7 @@ export function UploadAttendancePage() {
     try {
       const [eventsRes, uploadsRes] = await Promise.all([
         api.listEvents(),
-        api.getUploadStatus(),
+        api.getUploadStatus({ semesterId: selectedSemesterId }),
       ]);
       const activeEvents = eventsRes.events.filter((e) => e.status !== 'Archived');
       setEvents(activeEvents);
@@ -87,14 +88,14 @@ export function UploadAttendancePage() {
     } finally {
       setLoadingEvents(false);
     }
-  }, [searchParams, policy.activeSemesterId, initialSemesters]);
+  }, [searchParams, policy.activeSemesterId, initialSemesters, selectedSemesterId]);
 
   useEffect(() => {
     void loadInitialData();
   }, [loadInitialData]);
 
   const semesterEvents = events.filter(
-    (e) => (e.semesterId || 'fall_2026_27') === selectedSemesterId
+    (e) => (e.semesterId || 'fall_2026_27').toLowerCase() === selectedSemesterId
   );
 
   // Keep selectedEventId synced whenever the selected semester or events list changes
@@ -110,8 +111,41 @@ export function UploadAttendancePage() {
   }, [loadingEvents, selectedSemesterId, semesterEvents, selectedEventId]);
 
   const semesterUploads = recentUploads.filter(
-    (u) => !u.semesterId || u.semesterId === selectedSemesterId
+    (u) => (u.semesterId || 'fall_2026_27').toLowerCase() === selectedSemesterId
   );
+
+  // Build complete list of ALL events in the selected semester whose attendance has been updated
+  // (includes every event with marked EXC students AND every event with a submitted upload log, e.g. 0 EXC)
+  const uploadsByEventId = new Map<string, AttendanceUploadLog[]>();
+  semesterUploads.forEach((job) => {
+    if (!job.eventId) return;
+    const list = uploadsByEventId.get(job.eventId) ?? [];
+    list.push(job);
+    uploadsByEventId.set(job.eventId, list);
+  });
+
+  const updatedEventsList = semesterEvents
+    .filter(
+      (evt) => (evt.attendanceCount ?? 0) > 0 || (uploadsByEventId.get(evt.eventId)?.length ?? 0) > 0
+    )
+    .map((evt) => {
+      const logs = uploadsByEventId.get(evt.eventId) ?? [];
+      const latestLog = logs[0] ?? null;
+      const hasFailed = logs.some((l) => (l.failedBatches?.length ?? 0) > 0);
+      return {
+        event: evt,
+        uploadCount: logs.length,
+        latestTimestamp: latestLog?.timestamp || evt.updatedAt || '',
+        latestStatus: latestLog?.uploadStatus ?? 'completed',
+        latestSubmitted: latestLog?.totalSubmitted ?? evt.attendanceCount ?? 0,
+        hasFailed,
+      };
+    })
+    .sort((a, b) => {
+      const dateCmp = (b.event.eventDate || '').localeCompare(a.event.eventDate || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (b.latestTimestamp || '').localeCompare(a.latestTimestamp || '');
+    });
 
   // Targeted real-time listener ONLY on the active upload job document
   useEffect(() => {
@@ -901,67 +935,183 @@ export function UploadAttendancePage() {
               </div>
             )}
 
-            {/* Recent Jobs Table */}
-            {semesterUploads.length > 0 && (
+            {/* Attendance Updated Events & Full Semester Upload History */}
+            {(updatedEventsList.length > 0 || semesterUploads.length > 0) && (
               <div className="card overflow-hidden">
-                <div className="border-b border-line px-6 py-4">
-                  <h2 className="text-sm font-semibold text-ink">
-                    Upload History ({selectedSemesterObj?.semesterName ?? selectedSemesterId})
-                  </h2>
+                <div className="flex flex-col justify-between gap-3 border-b border-line px-6 py-4 sm:flex-row sm:items-center">
+                  <div>
+                    <h2 className="text-sm font-semibold text-ink">
+                      Attendance Updated Events ({selectedSemesterObj?.semesterName ?? selectedSemesterId})
+                    </h2>
+                    <p className="mt-0.5 text-xs text-subtle">
+                      Showing all <strong>{updatedEventsList.length}</strong> updated event
+                      {updatedEventsList.length === 1 ? '' : 's'} out of{' '}
+                      <strong>{semesterEvents.length}</strong> total event
+                      {semesterEvents.length === 1 ? '' : 's'} in this semester.
+                    </p>
+                  </div>
+
+                  <div className="inline-flex rounded-lg border border-line bg-canvas p-1">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryTab('events')}
+                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                        historyTab === 'events'
+                          ? 'bg-surface text-ink shadow-card'
+                          : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      Updated Events ({updatedEventsList.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryTab('logs')}
+                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                        historyTab === 'logs'
+                          ? 'bg-surface text-ink shadow-card'
+                          : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      Upload Logs ({semesterUploads.length})
+                    </button>
+                  </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-line text-xs">
-                    <thead className="bg-canvas text-left font-medium text-subtle">
-                      <tr>
-                        <th className="px-5 py-3">Event</th>
-                        <th className="px-5 py-3">Timestamp</th>
-                        <th className="px-5 py-3 text-right">Submitted</th>
-                        <th className="px-5 py-3 text-right">Uploaded</th>
-                        <th className="px-5 py-3 text-right">Batches</th>
-                        <th className="px-5 py-3">Status</th>
-                        <th className="px-5 py-3 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line bg-surface">
-                      {semesterUploads.map((job) => (
-                        <tr key={job.uploadId} className="hover:bg-canvas/60">
-                          <td className="px-5 py-3 font-medium text-ink">
-                            {job.eventName || job.eventId}
-                          </td>
-                          <td className="whitespace-nowrap px-5 py-3 text-subtle">
-                            {formatDateTime(job.timestamp)}
-                          </td>
-                          <td className="px-5 py-3 text-right font-mono">
-                            {job.totalSubmitted.toLocaleString()}
-                          </td>
-                          <td className="px-5 py-3 text-right font-mono font-semibold text-forest">
-                            {job.totalAccepted.toLocaleString()}
-                          </td>
-                          <td className="px-5 py-3 text-right font-mono">
-                            {job.completedBatches}/{job.totalBatches}
-                          </td>
-                          <td className="px-5 py-3">
-                            <span className="rounded-md border border-line bg-canvas px-2 py-0.5 font-medium text-ink">
-                              {job.uploadStatus.replace(/_/g, ' ')}
-                            </span>
-                          </td>
-                          <td className="px-5 py-3 text-right">
-                            {(job.failedBatches?.length ?? 0) > 0 && (
-                              <button
-                                type="button"
-                                disabled={retrying}
-                                onClick={() => void handleRetryFailedBatches(job.uploadId)}
-                                className="rounded border border-warning-border bg-warning-bg px-2 py-1 text-[11px] font-medium text-warning"
-                              >
-                                Retry Failed
-                              </button>
-                            )}
-                          </td>
+
+                {historyTab === 'events' ? (
+                  updatedEventsList.length === 0 ? (
+                    <div className="px-6 py-8 text-center text-xs text-subtle">
+                      No events have attendance updated in{' '}
+                      {selectedSemesterObj?.semesterName ?? selectedSemesterId} yet.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="min-w-full divide-y divide-line text-xs">
+                        <thead className="bg-canvas text-left font-medium text-subtle">
+                          <tr>
+                            <th className="px-5 py-3">S.No</th>
+                            <th className="px-5 py-3">Event</th>
+                            <th className="px-5 py-3">Event Date</th>
+                            <th className="px-5 py-3 text-right">EXC Hours</th>
+                            <th className="px-5 py-3 text-right">EXC Marked</th>
+                            <th className="px-5 py-3">Last Updated</th>
+                            <th className="px-5 py-3">Status</th>
+                            <th className="px-5 py-3 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-line bg-surface">
+                          {updatedEventsList.map((row, idx) => (
+                            <tr key={row.event.eventId} className="hover:bg-canvas/60">
+                              <td className="px-5 py-3 font-mono text-subtle">{idx + 1}</td>
+                              <td className="px-5 py-3 font-medium text-ink">
+                                <p>{row.event.eventName}</p>
+                                {row.uploadCount > 1 && (
+                                  <p className="text-[11px] text-subtle">
+                                    {row.uploadCount} uploads recorded
+                                  </p>
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-3 text-muted">
+                                {formatEventDate(row.event.eventDate)}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-3 text-right font-mono text-ink">
+                                {formatCreditHours(row.event.creditHours)} hrs
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-3 text-right font-mono font-semibold text-forest">
+                                {(row.event.attendanceCount ?? 0).toLocaleString()}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-3 text-subtle">
+                                {row.latestTimestamp ? formatDateTime(row.latestTimestamp) : '—'}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-3">
+                                {row.hasFailed ? (
+                                  <span className="rounded-md border border-warning-border bg-warning-bg px-2 py-0.5 font-medium text-warning">
+                                    partial / failed
+                                  </span>
+                                ) : (row.event.attendanceCount ?? 0) === 0 ? (
+                                  <span className="rounded-md border border-line bg-canvas px-2 py-0.5 font-medium text-muted">
+                                    0 EXC submitted
+                                  </span>
+                                ) : (
+                                  <span className="rounded-md border border-sage-border bg-sage px-2 py-0.5 font-medium text-forest-dark">
+                                    Updated
+                                  </span>
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedEventId(row.event.eventId);
+                                    setMethod('marked');
+                                    setPreview(null);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                  }}
+                                  className="rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:bg-canvas"
+                                >
+                                  View / Remove
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-line text-xs">
+                      <thead className="bg-canvas text-left font-medium text-subtle">
+                        <tr>
+                          <th className="px-5 py-3">Event</th>
+                          <th className="px-5 py-3">Timestamp</th>
+                          <th className="px-5 py-3 text-right">Submitted</th>
+                          <th className="px-5 py-3 text-right">EXC Recorded</th>
+                          <th className="px-5 py-3 text-right">Batches</th>
+                          <th className="px-5 py-3">Status</th>
+                          <th className="px-5 py-3 text-right">Action</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-line bg-surface">
+                        {semesterUploads.map((job) => (
+                          <tr key={job.uploadId} className="hover:bg-canvas/60">
+                            <td className="px-5 py-3 font-medium text-ink">
+                              {job.eventName || job.eventId}
+                            </td>
+                            <td className="whitespace-nowrap px-5 py-3 text-subtle">
+                              {formatDateTime(job.timestamp)}
+                            </td>
+                            <td className="px-5 py-3 text-right font-mono">
+                              {job.totalSubmitted.toLocaleString()}
+                            </td>
+                            <td className="px-5 py-3 text-right font-mono font-semibold text-forest">
+                              {job.totalAccepted.toLocaleString()}
+                            </td>
+                            <td className="px-5 py-3 text-right font-mono">
+                              {job.completedBatches}/{job.totalBatches}
+                            </td>
+                            <td className="px-5 py-3">
+                              <span className="rounded-md border border-line bg-canvas px-2 py-0.5 font-medium text-ink">
+                                {job.uploadStatus.replace(/_/g, ' ')}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3 text-right">
+                              {(job.failedBatches?.length ?? 0) > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={retrying}
+                                  onClick={() => void handleRetryFailedBatches(job.uploadId)}
+                                  className="rounded border border-warning-border bg-warning-bg px-2 py-1 text-[11px] font-medium text-warning"
+                                >
+                                  Retry Failed
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             )}
           </>

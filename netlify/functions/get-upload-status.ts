@@ -10,14 +10,19 @@ export const handler: Handler = async (event) => {
     await authenticateRequest(event, { requireAdmin: true });
 
     const uploadId = event.queryStringParameters?.uploadId?.trim();
+    const semesterId = event.queryStringParameters?.semesterId?.trim().toLowerCase();
     const db = getAdminDb();
 
     if (!uploadId) {
-      // Return recent upload jobs (small bounded query)
-      const recentSnap = await db
-        .collection('attendanceUploads')
+      // Return ALL attendance upload jobs for the requested semester (up to 250)
+      let uploadsQuery: FirebaseFirestore.Query = db.collection('attendanceUploads');
+      if (semesterId && semesterId !== 'all') {
+        uploadsQuery = uploadsQuery.where('semesterId', '==', semesterId);
+      }
+
+      const recentSnap = await uploadsQuery
         .orderBy('timestamp', 'desc')
-        .limit(15)
+        .limit(250)
         .get();
 
       const uploads: AttendanceUploadLog[] = recentSnap.docs.map((doc) => ({

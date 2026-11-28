@@ -377,8 +377,14 @@ export const api = {
       body: { mode: 'retry_failed', uploadId },
     }),
 
-  getUploadStatus: (uploadId?: string) =>
-    requestJson<{
+  getUploadStatus: (params?: string | { uploadId?: string; semesterId?: string }) => {
+    const query =
+      typeof params === 'string'
+        ? { uploadId: params }
+        : params
+          ? { uploadId: params.uploadId, semesterId: params.semesterId }
+          : undefined;
+    return requestJson<{
       uploadJob?: AttendanceUploadLog;
       uploads?: AttendanceUploadLog[];
       failedBatchDetails?: Array<{
@@ -387,7 +393,8 @@ export const api = {
         attempts: number;
         lastError: string;
       }>;
-    }>('get-upload-status', { query: uploadId ? { uploadId } : undefined }),
+    }>('get-upload-status', { query });
+  },
 
   // Admin Dashboard (Cached & Aggregated)
   getAdminDashboard: (params?: {
