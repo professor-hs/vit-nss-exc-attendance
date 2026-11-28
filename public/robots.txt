@@ -17,4 +17,4 @@ Disallow: /verify
 Disallow: /api/
 Disallow: /.netlify/
 
-Sitemap: https://vit-nss-exc-attendance.netlify.app/sitemap.xml
+Sitemap: https://nss-exc-attendance.vercel.app/sitemap.xml

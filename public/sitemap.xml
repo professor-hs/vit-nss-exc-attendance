@@ -1,32 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://vit-nss-exc-attendance.netlify.app/</loc>
+    <loc>https://nss-exc-attendance.vercel.app/</loc>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://vit-nss-exc-attendance.netlify.app/about</loc>
+    <loc>https://nss-exc-attendance.vercel.app/about</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://vit-nss-exc-attendance.netlify.app/contact</loc>
+    <loc>https://nss-exc-attendance.vercel.app/contact</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://vit-nss-exc-attendance.netlify.app/privacy</loc>
+    <loc>https://nss-exc-attendance.vercel.app/privacy</loc>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
-    <loc>https://vit-nss-exc-attendance.netlify.app/terms</loc>
+    <loc>https://nss-exc-attendance.vercel.app/terms</loc>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
-    <loc>https://vit-nss-exc-attendance.netlify.app/disclaimer</loc>
+    <loc>https://nss-exc-attendance.vercel.app/disclaimer</loc>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>

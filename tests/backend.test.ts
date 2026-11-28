@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HandlerEvent } from '@netlify/functions';
 import { describe, expect, it } from 'vitest';
-import { GET as vercelFnGet } from '../api/fn';
+import { GET as vercelFnGet } from '../server/vercel-fn';
 import { decodeCursor, encodeCursor } from '../netlify/functions/lib/cursor';
 import { buildFacultyId } from '../netlify/functions/lib/faculties';
 import {
@@ -260,12 +260,12 @@ describe('API Payload Guard & SEO Crawl Files', () => {
   it('publishes sitemap.xml with only the 6 indexable public pages and excludes private routes', () => {
     const sitemap = fs.readFileSync(path.resolve(process.cwd(), 'public/sitemap.xml'), 'utf8');
     const expectedUrls = [
-      'https://vit-nss-exc-attendance.netlify.app/',
-      'https://vit-nss-exc-attendance.netlify.app/about',
-      'https://vit-nss-exc-attendance.netlify.app/contact',
-      'https://vit-nss-exc-attendance.netlify.app/privacy',
-      'https://vit-nss-exc-attendance.netlify.app/terms',
-      'https://vit-nss-exc-attendance.netlify.app/disclaimer',
+      'https://nss-exc-attendance.vercel.app/',
+      'https://nss-exc-attendance.vercel.app/about',
+      'https://nss-exc-attendance.vercel.app/contact',
+      'https://nss-exc-attendance.vercel.app/privacy',
+      'https://nss-exc-attendance.vercel.app/terms',
+      'https://nss-exc-attendance.vercel.app/disclaimer',
     ];
     for (const url of expectedUrls) {
       expect(sitemap).toContain(`<loc>${url}</loc>`);
@@ -283,7 +283,7 @@ describe('API Payload Guard & SEO Crawl Files', () => {
     expect(robots).toContain('Disallow: /verify');
     expect(robots).toContain('Disallow: /api/');
     expect(robots).toContain('Disallow: /.netlify/');
-    expect(robots).toContain('Sitemap: https://vit-nss-exc-attendance.netlify.app/sitemap.xml');
+    expect(robots).toContain('Sitemap: https://nss-exc-attendance.vercel.app/sitemap.xml');
   });
 
   it('dispatches Vercel /api/fn requests cleanly (404 unknown, 401 unauthenticated auth-session)', async () => {
