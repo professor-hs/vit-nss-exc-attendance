@@ -4,8 +4,16 @@ import { BrandLogo } from '@/components/common/BrandLogo';
 import { GoogleMark, IconSpinner } from '@/components/common/Icons';
 import { LoadingScreen } from '@/components/common/LoadingScreen';
 import { useAuth } from '@/context/AuthContext';
+import { usePageSeo } from '@/lib/seo';
 
 export function AdminLoginPage() {
+  usePageSeo({
+    title: 'Administrator Sign In | VIT NSS EXC Attendance',
+    description: 'Restricted sign-in portal for authorized VIT NSS administrators and coordinators.',
+    canonicalPath: '/admin/login',
+    noIndex: true,
+  });
+
   const {
     firebaseUser,
     profile,

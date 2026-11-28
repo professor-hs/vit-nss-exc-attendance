@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { AlertBanner } from '@/components/common/AlertBanner';
 import { BrandLogo } from '@/components/common/BrandLogo';
+import { ConsentBanner } from '@/components/common/ConsentBanner';
 import {
   GoogleMark,
   IconCheck,
@@ -11,7 +12,9 @@ import {
   IconSpinner,
 } from '@/components/common/Icons';
 import { LoadingScreen } from '@/components/common/LoadingScreen';
+import { PublicFooter } from '@/components/layout/PublicLayout';
 import { useAuth } from '@/context/AuthContext';
+import { usePageSeo } from '@/lib/seo';
 
 const FAQ_ITEMS = [
   {
@@ -64,6 +67,13 @@ export function LandingPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
+  usePageSeo({
+    title: 'VIT NSS EXC Attendance Management System | Service to the Society',
+    description:
+      'Track National Service Scheme (NSS) participation, EXC credit hours, event history, and semester-wise attendance records through one unified portal.',
+    canonicalPath: '/',
+  });
+
   if (loading) {
     return <LoadingScreen message="Checking institutional session…" />;
   }
@@ -80,6 +90,13 @@ export function LandingPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
+      <a
+        href="#overview"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-forest focus:px-4 focus:py-2 focus:text-xs focus:font-medium focus:text-white"
+      >
+        Skip to main content
+      </a>
+
       {/* Minimal Sticky Top Navigation */}
       <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
@@ -87,16 +104,16 @@ export function LandingPage() {
             <BrandLogo size="sm" subtitle="VIT Vellore" />
           </a>
 
-          <nav className="hidden items-center gap-7 text-sm text-muted md:flex" aria-label="Main">
-            <a href="#overview" className="transition-colors hover:text-ink">
-              Overview
-            </a>
+          <nav className="hidden items-center gap-6 text-sm text-muted md:flex" aria-label="Main">
             <a href="#how-it-works" className="transition-colors hover:text-ink">
               How it works
             </a>
-            <a href="#student-portal" className="transition-colors hover:text-ink">
-              Student portal
-            </a>
+            <Link to="/about" className="transition-colors hover:text-ink">
+              About Us
+            </Link>
+            <Link to="/contact" className="transition-colors hover:text-ink">
+              Contact Us
+            </Link>
             <Link to="/admin/login" className="transition-colors hover:text-ink">
               Administrator portal
             </Link>
@@ -118,6 +135,7 @@ export function LandingPage() {
             onClick={() => setMobileMenuOpen((v) => !v)}
             className="rounded-lg border border-line p-2 text-ink md:hidden"
             aria-label="Toggle navigation menu"
+            aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? <IconClose className="h-4 w-4" /> : <IconMenu className="h-4 w-4" />}
           </button>
@@ -126,14 +144,7 @@ export function LandingPage() {
         {/* Mobile Nav Drawer */}
         {mobileMenuOpen && (
           <div className="border-t border-line bg-surface px-4 py-4 md:hidden">
-            <div className="flex flex-col space-y-3 text-sm text-muted">
-              <a
-                href="#overview"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1 hover:text-ink"
-              >
-                Overview
-              </a>
+            <nav aria-label="Mobile navigation" className="flex flex-col space-y-2.5 text-sm text-muted">
               <a
                 href="#how-it-works"
                 onClick={() => setMobileMenuOpen(false)}
@@ -141,13 +152,41 @@ export function LandingPage() {
               >
                 How it works
               </a>
-              <a
-                href="#student-portal"
+              <Link
+                to="/about"
                 onClick={() => setMobileMenuOpen(false)}
                 className="py-1 hover:text-ink"
               >
-                Student portal
-              </a>
+                About Us
+              </Link>
+              <Link
+                to="/contact"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-1 hover:text-ink"
+              >
+                Contact Us
+              </Link>
+              <Link
+                to="/privacy"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-1 hover:text-ink"
+              >
+                Privacy Policy
+              </Link>
+              <Link
+                to="/terms"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-1 hover:text-ink"
+              >
+                Terms and Conditions
+              </Link>
+              <Link
+                to="/disclaimer"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-1 hover:text-ink"
+              >
+                Disclaimer
+              </Link>
               <Link
                 to="/admin/login"
                 onClick={() => setMobileMenuOpen(false)}
@@ -166,7 +205,7 @@ export function LandingPage() {
               >
                 Student Sign In
               </button>
-            </div>
+            </nav>
           </div>
         )}
       </header>
@@ -176,7 +215,7 @@ export function LandingPage() {
         <section id="overview" className="mx-auto max-w-6xl px-4 pb-16 pt-14 sm:px-6 sm:pt-20 lg:px-8">
           <div className="mx-auto max-w-3xl text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-forest">
-              Service to the Society · Fall Semester 2026–27
+              Service to the Society · National Service Scheme
             </p>
             <h1 className="mt-4 text-4xl font-semibold tracking-tight text-ink sm:text-5xl lg:text-[54px] lg:leading-[1.08]">
               Your NSS journey.
@@ -489,32 +528,64 @@ export function LandingPage() {
             </div>
           </div>
         </section>
+        {/* Portal Information & Support Quick Links */}
+        <section className="border-t border-line bg-canvas py-16">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <Link
+                to="/about"
+                className="card-padded group block transition-colors hover:border-forest/40"
+              >
+                <p className="text-xs font-semibold uppercase tracking-wider text-forest">
+                  About the System
+                </p>
+                <h2 className="mt-2 text-base font-semibold text-ink group-hover:text-forest-dark">
+                  About Us &amp; Portal Purpose
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-muted">
+                  Learn how NSS EXC credit hours, event histories, and semester-wise records are
+                  organized for students and coordinators.
+                </p>
+              </Link>
+
+              <Link
+                to="/contact"
+                className="card-padded group block transition-colors hover:border-forest/40"
+              >
+                <p className="text-xs font-semibold uppercase tracking-wider text-forest">
+                  Support &amp; Queries
+                </p>
+                <h2 className="mt-2 text-base font-semibold text-ink group-hover:text-forest-dark">
+                  Contact Us
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-muted">
+                  Reach the NSS coordination desk via email, Instagram, or phone for roster updates
+                  and attendance verification queries.
+                </p>
+              </Link>
+
+              <Link
+                to="/disclaimer"
+                className="card-padded group block transition-colors hover:border-forest/40"
+              >
+                <p className="text-xs font-semibold uppercase tracking-wider text-forest">
+                  Policies &amp; Transparency
+                </p>
+                <h2 className="mt-2 text-base font-semibold text-ink group-hover:text-forest-dark">
+                  Privacy, Terms &amp; Disclaimer
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-muted">
+                  Review how institutional authentication, attendance records, credit-hour
+                  verification, and website disclaimers work.
+                </p>
+              </Link>
+            </div>
+          </div>
+        </section>
       </main>
 
-      {/* Institutional Footer */}
-      <footer className="border-t border-line bg-canvas">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-8 text-center text-xs text-subtle sm:flex-row sm:px-6 sm:text-left lg:px-8">
-          <div>
-            <p className="font-semibold text-ink">
-              Service to the Society · National Service Scheme
-            </p>
-            <p className="mt-0.5">
-              Vellore Institute of Technology (VIT), Vellore · &ldquo;Not Me, But You&rdquo;
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-6">
-            <Link to="/admin/login" className="hover:text-ink">
-              Administrator Access
-            </Link>
-            <Link to="/terms" className="hover:text-ink">
-              Terms of Service
-            </Link>
-            <Link to="/privacy" className="hover:text-ink">
-              Privacy Policy
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <PublicFooter />
+      <ConsentBanner />
     </div>
   );
 }

@@ -1,90 +1,163 @@
 import { Link } from 'react-router-dom';
-import { BrandLogo } from '@/components/common/BrandLogo';
+import { PublicLayout } from '@/components/layout/PublicLayout';
+import { CONTACT_EMAIL, usePageSeo } from '@/lib/seo';
 
 export function PrivacyPolicyPage() {
-  return (
-    <div className="flex min-h-screen flex-col bg-canvas">
-      <header className="border-b border-line bg-surface">
-        <div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-4 sm:px-6">
-          <Link to="/">
-            <BrandLogo size="sm" subtitle="Privacy Policy" />
-          </Link>
-          <Link to="/" className="text-xs font-medium text-muted hover:text-ink">
-            ← Back to Home
-          </Link>
-        </div>
-      </header>
+  usePageSeo({
+    title: 'Privacy Policy | VIT NSS EXC Attendance Management System',
+    description:
+      'Privacy Policy explaining authentication, Firebase and Netlify hosting, student attendance data usage, cookies, advertising disclosure, and contact details.',
+    canonicalPath: '/privacy',
+    ogType: 'article',
+  });
 
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12 sm:px-6">
-        <article className="card-padded space-y-6 p-8 sm:p-10">
-          <div className="border-b border-line pb-6">
+  return (
+    <PublicLayout subtitle="Privacy Policy">
+      <div className="mx-auto w-full max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
+        <article className="card-padded space-y-6 p-6 sm:p-10">
+          <header className="border-b border-line pb-6">
             <span className="inline-block rounded-md border border-warning-border bg-warning-bg px-2.5 py-1 text-xs font-semibold text-warning">
               DRAFT - REQUIRES INSTITUTIONAL REVIEW
             </span>
             <h1 className="mt-4 text-3xl font-semibold tracking-tight text-ink">Privacy Policy</h1>
             <p className="mt-2 text-sm text-subtle">
-              Data Collection, Processing & Protection Notice — VIT NSS EXC Attendance Portal
+              VIT NSS EXC Attendance Management System — Data Protection, Cookies &amp; Privacy
+              Notice
             </p>
-          </div>
+          </header>
 
           <section className="space-y-2 text-sm leading-relaxed text-muted">
-            <h2 className="text-base font-semibold text-ink">1. Categories of Data Processed</h2>
-            <p>The platform stores only the institutional data required to manage NSS EXC attendance:</p>
-            <ul className="list-disc space-y-1 pl-5">
+            <h2 className="text-base font-semibold text-ink">1. Information We Collect</h2>
+            <p>
+              Public informational pages can be browsed without signing in. When students or
+              administrators sign in to use the attendance portal, the system processes only the
+              information required to operate NSS EXC attendance tracking:
+            </p>
+            <ul className="list-disc space-y-1.5 pl-5">
               <li>
-                <strong>Identity & Authentication Data:</strong> Firebase Authentication UID,
-                verified VIT Google email address (<code className="font-mono text-ink">@vitstudent.ac.in</code>{' '}
-                or authorized administrator email), and display name.
+                <strong>Authentication Information:</strong> Google account email address, display
+                name, profile picture URL, and Firebase Authentication UID.
               </li>
               <li>
-                <strong>Academic Roster Data:</strong> VIT registration number, student name,
-                institutional email, department, and academic year imported by authorized NSS
-                administrators.
+                <strong>EXC Roster Details:</strong> VIT registration number, student name,
+                programme, school/department, academic semester, and assigned NSS faculty
+                coordinator imported by authorized administrators.
               </li>
               <li>
-                <strong>Attendance & Credit-Hour Records:</strong> Event participation entries,
-                event dates, semester associations, EXC credit hours earned, and aggregated semester
-                summaries.
+                <strong>Attendance &amp; Credit-Hour Records:</strong> NSS event participation
+                status (Present/Absent), event dates, semester associations, EXC credit hours
+                earned, and semester totals.
               </li>
               <li>
-                <strong>Administrative Audit Logs:</strong> Server-recorded logs of event updates,
-                bulk attendance uploads, roster imports, identity verifications, and report exports.
+                <strong>Administrative Audit Logs:</strong> Server-recorded logs of event changes,
+                attendance uploads or removals, roster imports, access updates, and report exports.
               </li>
             </ul>
           </section>
 
           <section className="space-y-2 text-sm leading-relaxed text-muted">
-            <h2 className="text-base font-semibold text-ink">2. How Data Is Used & Protected</h2>
+            <h2 className="text-base font-semibold text-ink">2. Google Authentication</h2>
             <p>
-              Student data is used solely to verify student identity, compute semester EXC credit
-              hours and attendance percentages, and generate official institutional attendance
-              reports. Access is enforced through Firebase ID token verification, server-side role
-              checks, and Cloud Firestore Security Rules. Students can access only their own
-              profile and attendance records. No student data is sold or shared for advertising.
+              Sign-in is powered by Google OAuth through Firebase Authentication. Student sign-in is
+              restricted on the server to verified{' '}
+              <code className="font-mono text-ink">@vitstudent.ac.in</code> and{' '}
+              <code className="font-mono text-ink">@vit.ac.in</code> Google accounts. Administrator
+              access is additionally verified against server-controlled role permissions. We never
+              receive or store your Google password.
             </p>
           </section>
 
           <section className="space-y-2 text-sm leading-relaxed text-muted">
-            <h2 className="text-base font-semibold text-ink">3. Infrastructure & Hosting</h2>
+            <h2 className="text-base font-semibold text-ink">
+              3. Firebase &amp; Hosting Infrastructure
+            </h2>
             <p>
-              Authentication and database services are hosted on Google Firebase (Firebase
-              Authentication and Cloud Firestore), and web/serverless endpoints are hosted on
-              Netlify. All traffic is transmitted over HTTPS.
+              Authentication and database records are stored using Google Firebase (Firebase
+              Authentication and Cloud Firestore). The website and backend API endpoints are hosted
+              on Netlify. All requests between your browser and our servers are encrypted in transit
+              over HTTPS.
             </p>
           </section>
 
           <section className="space-y-2 text-sm leading-relaxed text-muted">
-            <h2 className="text-base font-semibold text-ink">4. Data Retention & Institutional Contact</h2>
+            <h2 className="text-base font-semibold text-ink">4. How Student Information Is Used</h2>
             <p>
-              Historical semester attendance records are preserved across semesters to support
-              multi-semester EXC credit tracking. Formal institutional retention periods, archival
-              schedules, and designated data-protection officer contact information must be
-              confirmed prior to production sign-off:{' '}
+              Student information is used strictly to authenticate portal access, display
+              semester-wise NSS event attendance and EXC credit hours, and generate administrative
+              Excel reports for authorized coordinators. Student records are never sold or shared
+              with third-party marketers, and private attendance information is never displayed on
+              public pages.
+            </p>
+          </section>
+
+          <section className="space-y-2 text-sm leading-relaxed text-muted">
+            <h2 className="text-base font-semibold text-ink">
+              5. Cookies, Browser Storage &amp; Advertising (Google AdSense)
+            </h2>
+            <p>
+              This portal uses essential browser storage (<code className="font-mono text-ink">sessionStorage</code>{' '}
+              and <code className="font-mono text-ink">localStorage</code>) to keep you signed in,
+              remember your cookie preference, and accelerate page navigation.
+            </p>
+            <p>
+              If Google AdSense or other third-party advertising is enabled on public informational
+              pages in the future, third-party vendors (including Google) may use cookies to serve
+              ads based on a visitor&rsquo;s prior visits to this or other websites. Users can opt
+              out of personalized advertising through{' '}
+              <a
+                href="https://adssettings.google.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-forest underline underline-offset-2"
+              >
+                Google Ads Settings
+              </a>{' '}
+              or select &ldquo;Essential Only&rdquo; in our public-page consent banner.
+              Advertisements are never shown inside authenticated student dashboards or alongside
+              private attendance data.
+            </p>
+          </section>
+
+          <section className="space-y-2 text-sm leading-relaxed text-muted">
+            <h2 className="text-base font-semibold text-ink">6. Data Security</h2>
+            <p>
+              Access to backend APIs is protected by server-side Firebase ID token verification,
+              role-based authorization checks, rate limiting, and restrictive Cloud Firestore
+              Security Rules that block all direct client-side database writes.
+            </p>
+          </section>
+
+          <section className="space-y-2 text-sm leading-relaxed text-muted">
+            <h2 className="text-base font-semibold text-ink">7. Data Retention</h2>
+            <p>
+              Semester-wise attendance and EXC credit-hour records are retained across academic
+              semesters so students and coordinators can review historical participation. Formal
+              institutional retention timelines, deletion schedules, and designated data-protection
+              governance details are pending institutional sign-off:{' '}
               <strong>DRAFT - REQUIRES INSTITUTIONAL REVIEW</strong>.
             </p>
           </section>
+
+          <section className="space-y-2 border-t border-line pt-6 text-sm leading-relaxed text-muted">
+            <h2 className="text-base font-semibold text-ink">8. Contact Information</h2>
+            <p>
+              For privacy inquiries, data correction requests, or questions about this policy,
+              contact{' '}
+              <a
+                href={`mailto:${CONTACT_EMAIL}`}
+                className="font-medium text-forest hover:underline"
+              >
+                {CONTACT_EMAIL}
+              </a>{' '}
+              or visit our{' '}
+              <Link to="/contact" className="font-medium text-forest hover:underline">
+                Contact Us
+              </Link>{' '}
+              page.
+            </p>
+          </section>
         </article>
-      </main>
-    </div>
+      </div>
+    </PublicLayout>
   );
 }

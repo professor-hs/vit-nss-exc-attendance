@@ -1,7 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { HandlerEvent } from '@netlify/functions';
 import { describe, expect, it } from 'vitest';
 import { decodeCursor, encodeCursor } from '../netlify/functions/lib/cursor';
 import { buildFacultyId } from '../netlify/functions/lib/faculties';
-import { csvResponse, handleError, HttpError, jsonResponse } from '../netlify/functions/lib/http';
+import {
+  csvResponse,
+  handleError,
+  HttpError,
+  jsonResponse,
+  parseJsonBody,
+} from '../netlify/functions/lib/http';
 import { enforceRateLimit } from '../netlify/functions/lib/rateLimit';
 import { isStudentInSemesterRoster } from '../netlify/functions/lib/summaries';
 import { hasAdminPermission, hasEditAccess, isValidAdminRole } from '../shared/roles';
@@ -225,5 +234,54 @@ describe('Strict Semester Roster Isolation', () => {
     expect(submittedAttendees).toHaveLength(186);
     expect(winterMatched).toEqual(['25WIN0001', '25WIN0002', '25WIN0003']);
     expect(fallMatched).toHaveLength(155);
+  });
+});
+
+describe('API Payload Guard & SEO Crawl Files', () => {
+  it('enforces JSON payload size ceilings with HTTP 413 and sets Vary: Origin', () => {
+    const res = jsonResponse(200, { ok: true });
+    expect(res.headers?.Vary).toBe('Origin');
+
+    const smallEvent = { body: JSON.stringify({ hello: 'world' }) } as HandlerEvent;
+    expect(parseJsonBody<{ hello: string }>(smallEvent, 128)).toEqual({ hello: 'world' });
+
+    const oversizedEvent = { body: JSON.stringify({ data: 'x'.repeat(256) }) } as HandlerEvent;
+    try {
+      parseJsonBody(oversizedEvent, 64);
+      expect.fail('Expected 413 PAYLOAD_TOO_LARGE');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpError);
+      expect((err as HttpError).statusCode).toBe(413);
+      expect((err as HttpError).code).toBe('PAYLOAD_TOO_LARGE');
+    }
+  });
+
+  it('publishes sitemap.xml with only the 6 indexable public pages and excludes private routes', () => {
+    const sitemap = fs.readFileSync(path.resolve(process.cwd(), 'public/sitemap.xml'), 'utf8');
+    const expectedUrls = [
+      'https://vit-nss-exc-attendance.netlify.app/',
+      'https://vit-nss-exc-attendance.netlify.app/about',
+      'https://vit-nss-exc-attendance.netlify.app/contact',
+      'https://vit-nss-exc-attendance.netlify.app/privacy',
+      'https://vit-nss-exc-attendance.netlify.app/terms',
+      'https://vit-nss-exc-attendance.netlify.app/disclaimer',
+    ];
+    for (const url of expectedUrls) {
+      expect(sitemap).toContain(`<loc>${url}</loc>`);
+    }
+    expect(sitemap).not.toContain('/admin');
+    expect(sitemap).not.toContain('/dashboard');
+    expect(sitemap).not.toContain('/verify');
+    expect(sitemap).not.toContain('/api/');
+  });
+
+  it('publishes robots.txt disallowing private routes and referencing canonical sitemap', () => {
+    const robots = fs.readFileSync(path.resolve(process.cwd(), 'public/robots.txt'), 'utf8');
+    expect(robots).toContain('Disallow: /admin');
+    expect(robots).toContain('Disallow: /dashboard');
+    expect(robots).toContain('Disallow: /verify');
+    expect(robots).toContain('Disallow: /api/');
+    expect(robots).toContain('Disallow: /.netlify/');
+    expect(robots).toContain('Sitemap: https://vit-nss-exc-attendance.netlify.app/sitemap.xml');
   });
 });

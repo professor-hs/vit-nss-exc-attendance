@@ -22,8 +22,16 @@ import { StudentLayout } from '@/components/layout/StudentLayout';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { formatCreditHours, formatEventDate } from '@/lib/format';
+import { usePageSeo } from '@/lib/seo';
 
 export function StudentDashboardPage() {
+  usePageSeo({
+    title: 'Student Dashboard | VIT NSS EXC Attendance',
+    description: 'Authenticated student attendance and EXC credit-hour portal.',
+    canonicalPath: '/dashboard',
+    noIndex: true,
+  });
+
   const { profile, policy, semesters: initialSemesters } = useAuth();
 
   const [semesterId, setSemesterId] = useState(policy.activeSemesterId || 'fall_2026_27');

@@ -1,15 +1,18 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { RequireAdmin, RequireVerifiedStudent } from '../src/components/layout/ProtectedRoute';
 import { AuthProvider } from '../src/context/AuthContext';
+import { AboutUsPage } from '../src/pages/AboutUsPage';
 import { AdminLoginPage } from '../src/pages/AdminLoginPage';
+import { ContactUsPage } from '../src/pages/ContactUsPage';
+import { DisclaimerPage } from '../src/pages/DisclaimerPage';
 import { LandingPage } from '../src/pages/LandingPage';
 import { PrivacyPolicyPage } from '../src/pages/PrivacyPolicyPage';
 import { TermsOfServicePage } from '../src/pages/TermsOfServicePage';
 
 describe('Public Pages & Route Protection UI', () => {
-  it('renders Apple-inspired VIT NSS landing page hero, preview, and legal links', () => {
+  it('renders Apple-inspired VIT NSS landing page hero, preview, and complete footer links', () => {
     render(
       <AuthProvider>
         <MemoryRouter>
@@ -27,8 +30,43 @@ describe('Public Pages & Route Protection UI', () => {
     );
     expect(screen.getByText(/Illustrative interface preview/i)).toBeInTheDocument();
     expect(screen.queryByText(/VIT Vellore · Fall 2026–27/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Terms of Service/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Privacy Policy/i })).toBeInTheDocument();
+
+    // Required footer pages verified specifically inside <footer>
+    const footer = screen.getByRole('contentinfo');
+    expect(within(footer).getByRole('link', { name: /^Home$/i })).toHaveAttribute('href', '/');
+    expect(within(footer).getByRole('link', { name: /^About Us$/i })).toHaveAttribute(
+      'href',
+      '/about'
+    );
+    expect(within(footer).getByRole('link', { name: /^Contact Us$/i })).toHaveAttribute(
+      'href',
+      '/contact'
+    );
+    expect(within(footer).getByRole('link', { name: /^Privacy Policy$/i })).toHaveAttribute(
+      'href',
+      '/privacy'
+    );
+    expect(within(footer).getByRole('link', { name: /^Terms and Conditions$/i })).toHaveAttribute(
+      'href',
+      '/terms'
+    );
+    expect(within(footer).getByRole('link', { name: /^Disclaimer$/i })).toHaveAttribute(
+      'href',
+      '/disclaimer'
+    );
+
+    // Footer contact links & copyright year
+    const emailLink = within(footer).getByRole('link', { name: /vitnss@vit\.ac\.in/i });
+    expect(emailLink).toHaveAttribute('href', 'mailto:vitnss@vit.ac.in');
+    const igLink = within(footer).getByRole('link', { name: /@nssvit_/i });
+    expect(igLink).toHaveAttribute('href', 'https://www.instagram.com/nssvit_/');
+    expect(within(footer).getByText(new RegExp(`${new Date().getFullYear()}`))).toBeInTheDocument();
+
+    // Cookie consent banner appears on public pages and dismisses cleanly
+    const essentialBtn = screen.getByRole('button', { name: /Essential Only/i });
+    expect(essentialBtn).toBeInTheDocument();
+    fireEvent.click(essentialBtn);
+    expect(screen.queryByRole('button', { name: /Essential Only/i })).not.toBeInTheDocument();
   });
 
   it('redirects unauthenticated users away from /admin to /admin/login', () => {
@@ -62,12 +100,50 @@ describe('Public Pages & Route Protection UI', () => {
     expect(screen.getByRole('heading', { name: /Administrator Sign In/i })).toBeInTheDocument();
   });
 
-  it('renders Terms of Service and Privacy Policy with institutional review markers', () => {
+  it('renders About Us, Contact Us (exact email, Instagram, phone), and Disclaimer pages', () => {
+    const aboutRender = render(
+      <MemoryRouter>
+        <AboutUsPage />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('heading', { name: /About Us/i, level: 1 })).toBeInTheDocument();
+    expect(screen.getByText(/EXC credit-hour/i)).toBeInTheDocument();
+    aboutRender.unmount();
+
+    const contactRender = render(
+      <MemoryRouter>
+        <ContactUsPage />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('heading', { name: /Contact Us/i, level: 1 })).toBeInTheDocument();
+    const mailLinks = screen.getAllByRole('link', { name: /vitnss@vit\.ac\.in/i });
+    expect(mailLinks.some((a) => a.getAttribute('href') === 'mailto:vitnss@vit.ac.in')).toBe(true);
+    const instaLinks = screen.getAllByRole('link', { name: /@nssvit_/i });
+    expect(
+      instaLinks.some((a) => a.getAttribute('href') === 'https://www.instagram.com/nssvit_/')
+    ).toBe(true);
+    const phoneLinks = screen.getAllByRole('link', { name: /\+91 81228 82106/i });
+    expect(phoneLinks.some((a) => a.getAttribute('href') === 'tel:+918122882106')).toBe(true);
+    contactRender.unmount();
+
+    render(
+      <MemoryRouter>
+        <DisclaimerPage />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('heading', { name: /Disclaimer/i, level: 1 })).toBeInTheDocument();
+    expect(screen.getAllByText(/DRAFT - REQUIRES INSTITUTIONAL REVIEW/i).length).toBeGreaterThan(0);
+  });
+
+  it('renders Terms and Conditions and Privacy Policy with institutional review markers', () => {
     const { unmount } = render(
       <MemoryRouter>
         <TermsOfServicePage />
       </MemoryRouter>
     );
+    expect(
+      screen.getByRole('heading', { name: /Terms and Conditions/i, level: 1 })
+    ).toBeInTheDocument();
     expect(screen.getAllByText(/DRAFT - REQUIRES INSTITUTIONAL REVIEW/i).length).toBeGreaterThan(0);
     unmount();
 
@@ -76,6 +152,7 @@ describe('Public Pages & Route Protection UI', () => {
         <PrivacyPolicyPage />
       </MemoryRouter>
     );
+    expect(screen.getByRole('heading', { name: /Privacy Policy/i, level: 1 })).toBeInTheDocument();
     expect(screen.getAllByText(/DRAFT - REQUIRES INSTITUTIONAL REVIEW/i).length).toBeGreaterThan(0);
   });
 });

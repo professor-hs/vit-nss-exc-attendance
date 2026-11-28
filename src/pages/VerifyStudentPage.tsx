@@ -9,8 +9,16 @@ import { BrandLogo } from '@/components/common/BrandLogo';
 import { IconArrowRight, IconLogout, IconSpinner } from '@/components/common/Icons';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
+import { usePageSeo } from '@/lib/seo';
 
 export function VerifyStudentPage() {
+  usePageSeo({
+    title: 'Student Verification | VIT NSS EXC Attendance',
+    description: 'Verify your VIT registration number to access NSS EXC attendance records.',
+    canonicalPath: '/verify',
+    noIndex: true,
+  });
+
   const { profile, isAdmin, updateLocalProfile, logout } = useAuth();
   const navigate = useNavigate();
 

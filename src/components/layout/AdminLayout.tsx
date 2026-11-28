@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { ADMIN_ROLE_LABELS, hasAdminPermission, type AdminPermission } from '@shared/roles';
 import { preloadAdminRoute, preloadCoreAdminRoutes } from '@/lib/routePreload';
+import { usePageSeo } from '@/lib/seo';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { IconClose, IconLogout, IconMenu } from '@/components/common/Icons';
 import { useAuth } from '@/context/AuthContext';
@@ -27,7 +28,15 @@ const navItems: NavItem[] = [
 
 export function AdminLayout({ children }: { children: React.ReactNode }) {
   const { profile, adminRole, logout } = useAuth();
+  const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  usePageSeo({
+    title: 'NSS Admin Portal | VIT NSS EXC Attendance',
+    description: 'Authorized administration workspace for VIT NSS EXC attendance management.',
+    canonicalPath: location.pathname || '/admin',
+    noIndex: true,
+  });
 
   // Quietly preload admin page bundles right after first paint so sidebar navigation is instant
   useEffect(() => {

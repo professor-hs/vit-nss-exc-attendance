@@ -1,0 +1,20 @@
+# robots.txt for VIT NSS EXC Attendance Management System
+# Note: robots.txt guides search engine crawlers only; private records are
+# protected by server-side authentication, authorization, and Firestore Security Rules.
+
+User-agent: *
+Allow: /
+Allow: /about
+Allow: /contact
+Allow: /privacy
+Allow: /terms
+Allow: /disclaimer
+
+Disallow: /admin
+Disallow: /admin/
+Disallow: /dashboard
+Disallow: /verify
+Disallow: /api/
+Disallow: /.netlify/
+
+Sitemap: https://vit-nss-exc-attendance.netlify.app/sitemap.xml

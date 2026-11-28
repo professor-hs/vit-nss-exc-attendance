@@ -13,10 +13,13 @@ export class HttpError extends Error {
   }
 }
 
+export const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB safety ceiling
+
 export const BASE_HEADERS: Record<string, string> = {
   'Content-Type': 'application/json; charset=utf-8',
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
+  Vary: 'Origin',
 };
 
 export function jsonResponse(
@@ -62,9 +65,19 @@ export function excelResponse(filename: string, buffer: Buffer): HandlerResponse
   };
 }
 
-export function parseJsonBody<T>(event: HandlerEvent): T {
+export function parseJsonBody<T>(
+  event: HandlerEvent,
+  maxBytes = DEFAULT_MAX_BODY_BYTES
+): T {
   if (!event.body) {
     throw new HttpError(400, 'Request body is required.', 'EMPTY_BODY');
+  }
+  if (Buffer.byteLength(event.body, 'utf8') > maxBytes) {
+    throw new HttpError(
+      413,
+      'Request payload exceeds maximum allowed size.',
+      'PAYLOAD_TOO_LARGE'
+    );
   }
   try {
     return JSON.parse(event.body) as T;

@@ -13,6 +13,7 @@ import { authenticateRequest } from './lib/authMiddleware';
 import { getAdminDb } from './lib/firebaseAdmin';
 import { handleError, HttpError, jsonResponse, requireMethod } from './lib/http';
 import { getAttendancePolicy } from './lib/policy';
+import { enforceRateLimit } from './lib/rateLimit';
 import { listSemesters } from './lib/semesters';
 import { getOrMaterializeStudentSummary, isStudentInSemesterRoster } from './lib/summaries';
 
@@ -25,6 +26,7 @@ export const handler: Handler = async (event) => {
   try {
     requireMethod(event, ['GET']);
     const authCtx = await authenticateRequest(event);
+    enforceRateLimit(`student-summary:${authCtx.uid}`, 120, 5 * 60 * 1000);
 
     const requestedRegNo = event.queryStringParameters?.registrationNumber?.trim();
     const [policy, semesters] = await Promise.all([

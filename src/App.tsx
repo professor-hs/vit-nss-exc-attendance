@@ -7,12 +7,7 @@ import {
   RequireVerifiedStudent,
 } from '@/components/layout/ProtectedRoute';
 import { AuthProvider } from '@/context/AuthContext';
-import { AdminLoginPage } from '@/pages/AdminLoginPage';
 import { LandingPage } from '@/pages/LandingPage';
-import { PrivacyPolicyPage } from '@/pages/PrivacyPolicyPage';
-import { StudentDashboardPage } from '@/pages/StudentDashboardPage';
-import { TermsOfServicePage } from '@/pages/TermsOfServicePage';
-import { VerifyStudentPage } from '@/pages/VerifyStudentPage';
 
 import {
   loadAdminDashboard,
@@ -25,6 +20,32 @@ import {
   loadStudentRecords,
   loadUploadAttendance,
 } from '@/lib/routePreload';
+
+// Route-level code splitting keeps the initial Home bundle lean and fast
+const AboutUsPage = lazy(() =>
+  import('@/pages/AboutUsPage').then((m) => ({ default: m.AboutUsPage }))
+);
+const ContactUsPage = lazy(() =>
+  import('@/pages/ContactUsPage').then((m) => ({ default: m.ContactUsPage }))
+);
+const PrivacyPolicyPage = lazy(() =>
+  import('@/pages/PrivacyPolicyPage').then((m) => ({ default: m.PrivacyPolicyPage }))
+);
+const TermsOfServicePage = lazy(() =>
+  import('@/pages/TermsOfServicePage').then((m) => ({ default: m.TermsOfServicePage }))
+);
+const DisclaimerPage = lazy(() =>
+  import('@/pages/DisclaimerPage').then((m) => ({ default: m.DisclaimerPage }))
+);
+const AdminLoginPage = lazy(() =>
+  import('@/pages/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage }))
+);
+const VerifyStudentPage = lazy(() =>
+  import('@/pages/VerifyStudentPage').then((m) => ({ default: m.VerifyStudentPage }))
+);
+const StudentDashboardPage = lazy(() =>
+  import('@/pages/StudentDashboardPage').then((m) => ({ default: m.StudentDashboardPage }))
+);
 
 // Route-level code splitting with preloader hooks so admin page switches are instant (0ms chunk wait)
 const AdminDashboardPage = lazy(() =>
@@ -61,11 +82,18 @@ export function App() {
       <BrowserRouter>
         <Suspense fallback={<LoadingScreen message="Loading portal…" />}>
           <Routes>
-            {/* Public Pages */}
+            {/* Public Indexable Pages */}
             <Route path="/" element={<LandingPage />} />
-            <Route path="/admin/login" element={<AdminLoginPage />} />
-            <Route path="/terms" element={<TermsOfServicePage />} />
+            <Route path="/about" element={<AboutUsPage />} />
+            <Route path="/contact" element={<ContactUsPage />} />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
+            <Route path="/privacy-policy" element={<Navigate to="/privacy" replace />} />
+            <Route path="/terms" element={<TermsOfServicePage />} />
+            <Route path="/terms-and-conditions" element={<Navigate to="/terms" replace />} />
+            <Route path="/disclaimer" element={<DisclaimerPage />} />
+
+            {/* Administrator Authentication */}
+            <Route path="/admin/login" element={<AdminLoginPage />} />
 
             {/* Student Registration Verification */}
             <Route
