@@ -13,6 +13,11 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      '/api/fn': {
+        target: 'http://localhost:8888',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/fn/, '/.netlify/functions'),
+      },
       '/.netlify/functions': {
         target: 'http://localhost:8888',
         changeOrigin: true,

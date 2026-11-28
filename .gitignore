@@ -4,6 +4,7 @@ node_modules/
 # Production build
 dist/
 .netlify/
+.vercel/
 
 # Environment variables & secrets
 .env

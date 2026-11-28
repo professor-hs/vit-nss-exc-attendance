@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HandlerEvent } from '@netlify/functions';
 import { describe, expect, it } from 'vitest';
+import { GET as vercelFnGet } from '../api/fn';
 import { decodeCursor, encodeCursor } from '../netlify/functions/lib/cursor';
 import { buildFacultyId } from '../netlify/functions/lib/faculties';
 import {
@@ -283,5 +284,21 @@ describe('API Payload Guard & SEO Crawl Files', () => {
     expect(robots).toContain('Disallow: /api/');
     expect(robots).toContain('Disallow: /.netlify/');
     expect(robots).toContain('Sitemap: https://vit-nss-exc-attendance.netlify.app/sitemap.xml');
+  });
+
+  it('dispatches Vercel /api/fn requests cleanly (404 unknown, 401 unauthenticated auth-session)', async () => {
+    const unknownRes = await vercelFnGet(
+      new Request('https://example.vercel.app/api/fn?__fn=does-not-exist', { method: 'GET' })
+    );
+    expect(unknownRes.status).toBe(404);
+    const unknownBody = (await unknownRes.json()) as { code?: string };
+    expect(unknownBody.code).toBe('NOT_FOUND');
+
+    const unauthRes = await vercelFnGet(
+      new Request('https://example.vercel.app/api/fn?__fn=auth-session', { method: 'GET' })
+    );
+    expect(unauthRes.status).toBe(401);
+    const unauthBody = (await unauthRes.json()) as { code?: string };
+    expect(unauthBody.code).toBe('UNAUTHENTICATED');
   });
 });

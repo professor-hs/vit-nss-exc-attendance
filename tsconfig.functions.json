@@ -12,5 +12,5 @@
     "noUnusedParameters": true,
     "types": ["node"]
   },
-  "include": ["netlify/functions/**/*.ts", "shared/**/*.ts"]
+  "include": ["api/**/*.ts", "netlify/functions/**/*.ts", "shared/**/*.ts"]
 }

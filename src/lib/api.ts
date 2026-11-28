@@ -23,7 +23,7 @@ import type {
 import type { EventPayloadInput } from '@shared/validation';
 import { firebaseAuth } from './firebase';
 
-const API_BASE = '/.netlify/functions';
+const API_BASE = '/api/fn';
 
 export class ApiError extends Error {
   public readonly status: number;

@@ -75,6 +75,12 @@
   [headers.values]
     Cache-Control = "public, max-age=86400"
 
+# Unified API route compatible with both Netlify and Vercel
+[[redirects]]
+  from = "/api/fn/:fn"
+  to = "/.netlify/functions/:fn"
+  status = 200
+
 # Student REST API routes
 [[redirects]]
   from = "/api/student/profile"
