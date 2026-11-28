@@ -267,7 +267,7 @@ export function ManageEventsPage() {
                         </td>
                         <td className="px-5 py-3.5 text-xs text-muted">
                           <p className="font-medium text-ink">{evt.category}</p>
-                          <p className="text-subtle">{evt.venue || 'VIT Campus'}</p>
+                          <p className="text-subtle">{evt.venue || 'Campus'}</p>
                         </td>
                         <td className="whitespace-nowrap px-5 py-3.5 text-right font-semibold text-ink">
                           {formatCreditHours(evt.creditHours)} hrs

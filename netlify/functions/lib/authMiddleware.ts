@@ -12,7 +12,7 @@ import { getAdminAuth, getAdminDb } from './firebaseAdmin';
 import { HttpError } from './http';
 
 export const DOMAIN_RESTRICTION_MESSAGE =
-  'Access restricted. Please sign in using your official @vitstudent.ac.in or @vit.ac.in email ID.';
+  'Access restricted. Please sign in using your official institutional email ID.';
 
 export interface AuthenticatedContext {
   uid: string;
@@ -207,7 +207,7 @@ export async function authenticateRequest(
   if (options.requireVerifiedStudent && !isAdmin && !userProfile.isVerified) {
     throw new HttpError(
       403,
-      'Please verify your VIT Registration Number before accessing attendance records.',
+      'Please verify your Registration Number before accessing attendance records.',
       'STUDENT_NOT_VERIFIED'
     );
   }

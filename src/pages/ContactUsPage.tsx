@@ -11,9 +11,9 @@ import {
 
 export function ContactUsPage() {
   usePageSeo({
-    title: 'Contact Us | VIT NSS EXC Attendance Management System',
+    title: 'Contact Us | NSS EXC Attendance Management System',
     description:
-      'Contact the VIT NSS EXC Attendance team via email (vitnss@vit.ac.in), Instagram (@nssvit_), or phone (+91 81228 82106) for attendance queries and support.',
+      'Contact the NSS EXC Attendance team via email, Instagram, or phone (+91 81228 82106) for attendance queries and support.',
     canonicalPath: '/contact',
     ogType: 'website',
   });
@@ -57,7 +57,7 @@ export function ContactUsPage() {
                 <p className="text-xs font-semibold uppercase tracking-wider text-subtle">
                   Instagram
                 </p>
-                <h2 className="mt-2 text-base font-semibold text-ink">NSS VIT Updates</h2>
+                <h2 className="mt-2 text-base font-semibold text-ink">NSS Instagram Updates</h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-muted">
                   Follow announcements, event schedules, and campus outreach highlights.
                 </p>
@@ -107,7 +107,7 @@ export function ContactUsPage() {
               :
             </p>
             <ul className="mt-3 list-disc space-y-1.5 pl-5">
-              <li>Your full name and VIT Registration Number (for example, 23MID0283).</li>
+              <li>Your full name and Registration Number (for example, 23MID0283).</li>
               <li>Your academic semester and assigned NSS faculty coordinator.</li>
               <li>The NSS event name, date, and venue you attended.</li>
               <li>Any supporting sign-in confirmation if requested by your coordinator.</li>

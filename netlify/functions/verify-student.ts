@@ -35,7 +35,7 @@ export const handler: Handler = async (event) => {
     const regNo = normalizeRegistrationNumber(rawRegNo);
 
     if (!regNo) {
-      throw new HttpError(400, 'Please enter a VIT Registration Number.', 'MISSING_REG_NO');
+      throw new HttpError(400, 'Please enter a Registration Number.', 'MISSING_REG_NO');
     }
 
     const verifier = getStudentIdentityVerifier();

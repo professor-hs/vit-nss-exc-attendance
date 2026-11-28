@@ -15,7 +15,7 @@ const sizeMap = {
 export function BrandLogo({
   size = 'md',
   showText = true,
-  subtitle = 'VIT Vellore · NSS EXC',
+  subtitle = 'National Service Scheme · EXC',
 }: BrandLogoProps) {
   const configuredUrl =
     (import.meta.env.VITE_NSS_LOGO_URL as string | undefined) || '/nss-emblem.svg';

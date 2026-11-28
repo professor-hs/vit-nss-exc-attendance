@@ -26,7 +26,7 @@ import { usePageSeo } from '@/lib/seo';
 
 export function StudentDashboardPage() {
   usePageSeo({
-    title: 'Student Dashboard | VIT NSS EXC Attendance',
+    title: 'Student Dashboard | NSS EXC Attendance',
     description: 'Authenticated student attendance and EXC credit-hour portal.',
     canonicalPath: '/dashboard',
     noIndex: true,
@@ -90,12 +90,12 @@ export function StudentDashboardPage() {
     e.preventDefault();
     const cleaned = normalizeRegistrationNumber(lookupInput);
     if (!cleaned) {
-      setError('Please enter a VIT Registration Number.');
+      setError('Please enter a Registration Number.');
       return;
     }
     if (!isValidVitRegistrationNumber(cleaned)) {
       setError(
-        'Invalid VIT Registration Number format. Expected format like 23MID0283 or 25BBA0017.'
+        'Invalid Registration Number format. Expected format like 23MID0283 or 25BBA0017.'
       );
       return;
     }
@@ -261,12 +261,12 @@ export function StudentDashboardPage() {
           >
             <div className="text-xs text-subtle">
               <span className="font-medium text-ink">Check any student&apos;s EXC hours:</span>{' '}
-              Enter any VIT Registration Number below.
+              Enter any Registration Number below.
             </div>
             <div className="flex w-full items-center gap-2 sm:w-auto">
               <input
                 type="text"
-                aria-label="Enter VIT Registration Number to check"
+                aria-label="Enter Registration Number to check"
                 value={lookupInput}
                 onChange={(e) => setLookupInput(e.target.value.toUpperCase())}
                 placeholder="e.g., 25BBA0017"
@@ -297,7 +297,7 @@ export function StudentDashboardPage() {
                   <dd className="mt-0.5 font-medium text-ink">{displayStudentName || '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-subtle">VIT Registration Number</dt>
+                  <dt className="text-xs text-subtle">Registration Number</dt>
                   <dd className="mt-0.5 font-mono font-medium text-ink">{displayRegNo || '—'}</dd>
                 </div>
                 <div>
@@ -323,7 +323,7 @@ export function StudentDashboardPage() {
                   </div>
                 )}
                 <div>
-                  <dt className="text-xs text-subtle">Signed-In VIT Account</dt>
+                  <dt className="text-xs text-subtle">Signed-In Account</dt>
                   <dd className="mt-0.5 font-mono text-xs font-medium text-muted">
                     {profile.email}
                   </dd>

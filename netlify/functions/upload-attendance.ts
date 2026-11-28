@@ -88,7 +88,7 @@ async function validateAttendanceList(eventId: string, rawList: string[]) {
         rejected.push({
           registrationNumber: normalized,
           reason: 'INVALID_FORMAT',
-          message: 'Invalid VIT registration number format (expected e.g. 23MID0283).',
+          message: 'Invalid registration number format (expected e.g. 23MID0283).',
         });
       }
       continue;

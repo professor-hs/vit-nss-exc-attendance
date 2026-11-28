@@ -847,7 +847,7 @@ export function UploadAttendancePage() {
                           <tr>
                             <th className="px-4 py-2">Reg No</th>
                             <th className="px-4 py-2">Student Name</th>
-                            <th className="px-4 py-2">VIT Email</th>
+                            <th className="px-4 py-2">Institutional Email</th>
                             <th className="px-4 py-2">Department</th>
                           </tr>
                         </thead>

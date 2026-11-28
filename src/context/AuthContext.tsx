@@ -64,7 +64,7 @@ import {
 } from '@/lib/firebase';
 
 export const VIT_DOMAIN_ERROR_MESSAGE =
-  'Access restricted. Please sign in using your official @vitstudent.ac.in or @vit.ac.in email ID.';
+  'Access restricted. Please sign in using your official institutional email ID.';
 
 interface AuthContextValue {
   firebaseUser: FirebaseUser | null;
@@ -226,7 +226,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           'This domain is not yet authorized in Firebase Authentication settings. Add it under Firebase Console → Authentication → Settings → Authorized domains.'
         );
       } else {
-        setAuthError('Google sign-in failed. Please try again using your VIT Google account.');
+        setAuthError('Google sign-in failed. Please try again using your institutional Google account.');
       }
     } finally {
       setSigningIn(false);

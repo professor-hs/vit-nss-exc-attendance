@@ -12,7 +12,7 @@ export function StudentLayout({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <Link to="/dashboard" className="min-w-0 focus-visible:outline-none">
-            <BrandLogo size="sm" subtitle="VIT Vellore · Student Portal" />
+            <BrandLogo size="sm" subtitle="Student Portal" />
           </Link>
 
           <div className="flex items-center gap-2 sm:gap-3">
@@ -32,7 +32,7 @@ export function StudentLayout({ children }: { children: React.ReactNode }) {
                 </div>
                 <div className="min-w-0 text-left leading-tight">
                   <p className="max-w-[160px] truncate text-xs font-medium text-ink">
-                    {profile.displayName || 'VIT Student'}
+                    {profile.displayName || 'NSS Student'}
                   </p>
                   <p className="max-w-[160px] truncate font-mono text-[11px] text-subtle">
                     {profile.registrationNumber || profile.email}
@@ -60,15 +60,18 @@ export function StudentLayout({ children }: { children: React.ReactNode }) {
       <footer className="border-t border-line bg-surface">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 py-6 text-center text-xs text-subtle sm:flex-row sm:px-6 sm:text-left lg:px-8">
           <div>
-            <span className="font-medium text-ink">National Service Scheme</span> · Vellore
-            Institute of Technology (VIT) · &ldquo;Not Me, But You&rdquo;
+            <span className="font-medium text-ink">National Service Scheme</span> · NSS EXC ·
+            &ldquo;Not Me, But You&rdquo;
           </div>
           <div className="flex items-center gap-5">
             <Link to="/terms" className="hover:text-ink">
-              Terms of Service
+              Terms and Conditions
             </Link>
             <Link to="/privacy" className="hover:text-ink">
               Privacy Policy
+            </Link>
+            <Link to="/disclaimer" className="hover:text-ink">
+              Disclaimer
             </Link>
           </div>
         </div>

@@ -4,9 +4,9 @@ import { CONTACT_EMAIL, usePageSeo } from '@/lib/seo';
 
 export function AboutUsPage() {
   usePageSeo({
-    title: 'About Us | VIT NSS EXC Attendance Management System',
+    title: 'About Us | NSS EXC Attendance Management System',
     description:
-      'Learn about the VIT NSS EXC Attendance Management System — semester-wise student attendance tracking, EXC credit-hour calculation, and event participation history.',
+      'Learn about the NSS EXC Attendance Management System — semester-wise student attendance tracking, EXC credit-hour calculation, and event participation history.',
     canonicalPath: '/about',
     ogType: 'article',
   });
@@ -23,8 +23,8 @@ export function AboutUsPage() {
               About Us
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-muted sm:text-base">
-              The VIT NSS EXC Attendance Management System (&ldquo;Service to the Society&rdquo;)
-              is a dedicated web platform designed to organize National Service Scheme (NSS)
+              The NSS EXC Attendance Management System (&ldquo;Service to the Society&rdquo;) is a
+              dedicated web platform designed to organize National Service Scheme (NSS)
               Extra-Curricular (EXC) participation records clearly and accurately across academic
               semesters.
             </p>
@@ -78,15 +78,12 @@ export function AboutUsPage() {
           </section>
 
           <section className="rounded-xl border border-line bg-canvas p-5 text-sm leading-relaxed text-muted">
-            <h2 className="text-sm font-semibold text-ink">Institutional Affiliation Notice</h2>
+            <h2 className="text-sm font-semibold text-ink">Affiliation Notice</h2>
             <p className="mt-1.5">
               This portal is operated as an attendance and credit-hour tracking utility for NSS EXC
               participants and coordinators. It does not claim official institutional ownership or
-              formal endorsement by Vellore Institute of Technology (VIT) unless independently
-              verified through authorized university channels.{' '}
-              <span className="font-medium text-warning">
-                (Formal institutional endorsement statement: REQUIRES INSTITUTIONAL REVIEW.)
-              </span>
+              formal university endorsement unless verified through authorized administrative
+              channels.
             </p>
           </section>
 

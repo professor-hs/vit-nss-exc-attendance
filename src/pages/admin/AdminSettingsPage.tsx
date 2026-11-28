@@ -267,7 +267,7 @@ export function AdminSettingsPage() {
                     <input
                       id="accessEmailInput"
                       type="email"
-                      placeholder="coordinator@vit.ac.in"
+                      placeholder="coordinator@institution.edu"
                       value={newEmail}
                       onChange={(e) => setNewEmail(e.target.value)}
                       className="input-field py-2 text-xs"

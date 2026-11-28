@@ -43,7 +43,7 @@ export function PublicFooter() {
           {/* Website Identity */}
           <div className="space-y-2 md:col-span-5">
             <p className="text-sm font-semibold text-ink">
-              Service to the Society · VIT NSS EXC Attendance
+              Service to the Society · NSS EXC Attendance
             </p>
             <p className="text-xs leading-relaxed text-muted">
               A student-focused National Service Scheme (NSS) EXC attendance and credit-hour
@@ -103,8 +103,8 @@ export function PublicFooter() {
             </nav>
 
             <p className="mt-6 text-xs text-subtle md:mt-4">
-              &copy; {currentYear} Service to the Society – VIT NSS EXC Attendance Management
-              System. All rights reserved.
+              &copy; {currentYear} Service to the Society – NSS EXC Attendance Management System.
+              All rights reserved.
             </p>
           </div>
         </div>
@@ -115,7 +115,7 @@ export function PublicFooter() {
 
 export function PublicLayout({
   children,
-  subtitle = 'VIT Vellore',
+  subtitle = 'National Service Scheme',
   headerAction,
 }: PublicLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

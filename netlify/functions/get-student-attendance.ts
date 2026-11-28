@@ -48,7 +48,7 @@ export const handler: Handler = async (event) => {
     if (!targetRegNo) {
       throw new HttpError(
         400,
-        'Please enter a VIT Registration Number to view attendance.',
+        'Please enter a Registration Number to view attendance.',
         'MISSING_REG_NO'
       );
     }
@@ -56,7 +56,7 @@ export const handler: Handler = async (event) => {
     if (!isValidVitRegistrationNumber(targetRegNo)) {
       throw new HttpError(
         400,
-        'Invalid VIT Registration Number format. Expected format like 23MID0283 or 25BBA0017.',
+        'Invalid Registration Number format. Expected format like 23MID0283 or 25BBA0017.',
         'INVALID_FORMAT'
       );
     }

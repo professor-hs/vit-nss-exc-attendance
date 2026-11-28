@@ -1,4 +1,4 @@
-# robots.txt for VIT NSS EXC Attendance Management System
+# robots.txt for NSS EXC Attendance Management System
 # Note: robots.txt guides search engine crawlers only; private records are
 # protected by server-side authentication, authorization, and Firestore Security Rules.
 

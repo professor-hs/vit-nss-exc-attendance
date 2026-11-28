@@ -9,7 +9,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   const location = useLocation();
 
   if (loading) {
-    return <LoadingScreen message="Verifying VIT authentication session…" />;
+    return <LoadingScreen message="Verifying institutional authentication session…" />;
   }
 
   if (!firebaseUser || !profile) {

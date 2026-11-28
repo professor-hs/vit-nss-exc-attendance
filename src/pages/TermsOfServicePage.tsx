@@ -4,7 +4,7 @@ import { CONTACT_EMAIL, usePageSeo } from '@/lib/seo';
 
 export function TermsOfServicePage() {
   usePageSeo({
-    title: 'Terms and Conditions | VIT NSS EXC Attendance Management System',
+    title: 'Terms and Conditions | NSS EXC Attendance Management System',
     description:
       'Terms and Conditions governing website usage, user responsibilities, NSS EXC attendance and credit-hour information, administrative roles, and third-party services.',
     canonicalPath: '/terms',
@@ -16,26 +16,24 @@ export function TermsOfServicePage() {
       <div className="mx-auto w-full max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
         <article className="card-padded space-y-6 p-6 sm:p-10">
           <header className="border-b border-line pb-6">
-            <span className="inline-block rounded-md border border-warning-border bg-warning-bg px-2.5 py-1 text-xs font-semibold text-warning">
-              DRAFT - REQUIRES INSTITUTIONAL REVIEW
-            </span>
-            <h1 className="mt-4 text-3xl font-semibold tracking-tight text-ink">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-forest">
+              Portal Usage Terms
+            </p>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">
               Terms and Conditions
             </h1>
             <p className="mt-2 text-sm text-subtle">
-              Service to the Society — VIT NSS EXC Attendance Management System
+              Service to the Society — NSS EXC Attendance Management System
             </p>
           </header>
 
           <section className="space-y-2 text-sm leading-relaxed text-muted">
             <h2 className="text-base font-semibold text-ink">1. Website Usage &amp; Scope</h2>
             <p>
-              By accessing or using the VIT NSS EXC Attendance Management System, you agree to use
-              this platform solely for legitimate NSS Extra-Curricular (EXC) attendance tracking,
-              event information, and coordination. Access to the authenticated student portal is
-              restricted to verified{' '}
-              <code className="font-mono text-ink">@vitstudent.ac.in</code> and{' '}
-              <code className="font-mono text-ink">@vit.ac.in</code> Google accounts.
+              By accessing or using the NSS EXC Attendance Management System, you agree to use this
+              platform solely for legitimate NSS Extra-Curricular (EXC) attendance tracking, event
+              information, and coordination. Access to the authenticated student portal is
+              restricted to verified institutional student and faculty Google accounts.
             </p>
           </section>
 
@@ -43,7 +41,7 @@ export function TermsOfServicePage() {
             <h2 className="text-base font-semibold text-ink">2. User Responsibilities</h2>
             <p>
               Users are responsible for safeguarding their institutional Google credentials,
-              entering accurate VIT registration numbers when querying records, and reporting any
+              entering accurate registration numbers when querying records, and reporting any
               discrepancy in attendance promptly to authorized NSS coordinators.
             </p>
           </section>
@@ -102,14 +100,9 @@ export function TermsOfServicePage() {
           </section>
 
           <section className="space-y-2 border-t border-line pt-6 text-sm leading-relaxed text-muted">
-            <h2 className="text-base font-semibold text-ink">
-              8. Institutional Review &amp; Contact
-            </h2>
+            <h2 className="text-base font-semibold text-ink">8. Contact Information</h2>
             <p>
-              Formal institutional legal terms, governing jurisdiction, and disciplinary procedures
-              are pending final administrative review:{' '}
-              <strong>DRAFT - REQUIRES INSTITUTIONAL REVIEW</strong>. For questions regarding these
-              Terms and Conditions, contact{' '}
+              For questions regarding these Terms and Conditions or acceptable portal usage, contact{' '}
               <a
                 href={`mailto:${CONTACT_EMAIL}`}
                 className="font-medium text-forest hover:underline"

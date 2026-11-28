@@ -143,11 +143,11 @@ export function StudentRecordsPage() {
     const email = normalizeEmail(newEmail);
 
     if (!isValidVitRegistrationNumber(regNo)) {
-      setError('Invalid VIT Register No format (e.g., 23MID0283).');
+      setError('Invalid Register No format (e.g., 23MID0283).');
       return;
     }
     if (email && !isValidVitStudentEmail(email)) {
-      setError('If entered, email must end with @vitstudent.ac.in or @vit.ac.in.');
+      setError('If entered, email must be a valid institutional email address.');
       return;
     }
 
@@ -264,7 +264,7 @@ export function StudentRecordsPage() {
             <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" />
             <input
               type="search"
-              placeholder="Search prefix by reg no or VIT email…"
+              placeholder="Search prefix by reg no or email…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="input-field py-2 pl-9 text-xs"
@@ -573,12 +573,12 @@ export function StudentRecordsPage() {
 
           <div>
             <label htmlFor="modalStudentEmail" className="label-text text-xs">
-              VIT Email (Optional — auto-linked on first sign-in)
+              Institutional Email (Optional — auto-linked on first sign-in)
             </label>
             <input
               id="modalStudentEmail"
               type="email"
-              placeholder="student.name2023@vitstudent.ac.in"
+              placeholder="student.name@institution.edu"
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
               className="input-field py-2 text-xs"

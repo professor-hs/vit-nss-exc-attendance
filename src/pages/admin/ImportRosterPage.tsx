@@ -400,11 +400,11 @@ export function ImportRosterPage() {
     const email = normalizeEmail(manualEmail);
 
     if (!isValidVitRegistrationNumber(regNo)) {
-      setError('Invalid VIT Register No format (e.g., 23MID0283).');
+      setError('Invalid Register No format (e.g., 23MID0283).');
       return;
     }
     if (email && !isValidVitStudentEmail(email)) {
-      setError('If entered, email must end with @vitstudent.ac.in or @vit.ac.in.');
+      setError('If entered, email must be a valid institutional email address.');
       return;
     }
 
@@ -1042,12 +1042,12 @@ export function ImportRosterPage() {
 
               <div>
                 <label htmlFor="singleEmail" className="label-text text-xs">
-                  VIT Email (Optional — auto-linked on first sign-in)
+                  Institutional Email (Optional — auto-linked on first sign-in)
                 </label>
                 <input
                   id="singleEmail"
                   type="email"
-                  placeholder="student.name2023@vitstudent.ac.in"
+                  placeholder="student.name@institution.edu"
                   value={manualEmail}
                   onChange={(e) => setManualEmail(e.target.value)}
                   className="input-field py-2 text-xs"
@@ -1446,7 +1446,7 @@ export function ImportRosterPage() {
             <input
               id="facEmailInput"
               type="email"
-              placeholder="faculty@vit.ac.in"
+              placeholder="faculty@institution.edu"
               value={facEmailInput}
               onChange={(e) => setFacEmailInput(e.target.value)}
               className="input-field py-2 text-xs"

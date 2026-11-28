@@ -45,7 +45,7 @@ export class FirestoreRosterVerifier implements StudentIdentityVerifier {
         registrationNumber: regNo,
         reason: 'INVALID_FORMAT',
         message:
-          'Invalid VIT Registration Number format. Expected format like 23MID0283 or 25BBA0017.',
+          'Invalid Registration Number format. Expected format like 23MID0283 or 25BBA0017.',
       };
     }
 
@@ -55,7 +55,7 @@ export class FirestoreRosterVerifier implements StudentIdentityVerifier {
         registrationNumber: regNo,
         reason: 'EMAIL_MISMATCH',
         message:
-          'Only official @vitstudent.ac.in or @vit.ac.in Google accounts may access student records.',
+          'Only official institutional Google accounts may access student records.',
       };
     }
 

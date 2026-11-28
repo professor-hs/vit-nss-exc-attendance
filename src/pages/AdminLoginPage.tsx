@@ -8,8 +8,8 @@ import { usePageSeo } from '@/lib/seo';
 
 export function AdminLoginPage() {
   usePageSeo({
-    title: 'Administrator Sign In | VIT NSS EXC Attendance',
-    description: 'Restricted sign-in portal for authorized VIT NSS administrators and coordinators.',
+    title: 'Administrator Sign In | NSS EXC Attendance',
+    description: 'Restricted sign-in portal for authorized NSS administrators and coordinators.',
     canonicalPath: '/admin/login',
     noIndex: true,
   });
@@ -40,7 +40,7 @@ export function AdminLoginPage() {
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between px-4 sm:px-6">
           <Link to="/">
-            <BrandLogo size="sm" subtitle="VIT Vellore · Administrator Access" />
+            <BrandLogo size="sm" subtitle="Administrator Access" />
           </Link>
           <Link to="/" className="text-xs font-medium text-muted hover:text-ink">
             ← Back to Overview

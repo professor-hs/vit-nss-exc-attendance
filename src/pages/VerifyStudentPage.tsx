@@ -13,8 +13,8 @@ import { usePageSeo } from '@/lib/seo';
 
 export function VerifyStudentPage() {
   usePageSeo({
-    title: 'Student Verification | VIT NSS EXC Attendance',
-    description: 'Verify your VIT registration number to access NSS EXC attendance records.',
+    title: 'Student Verification | NSS EXC Attendance',
+    description: 'Verify your registration number to access NSS EXC attendance records.',
     canonicalPath: '/verify',
     noIndex: true,
   });
@@ -38,13 +38,13 @@ export function VerifyStudentPage() {
     const cleaned = normalizeRegistrationNumber(regNoInput);
 
     if (!cleaned) {
-      setError('Please enter a VIT Registration Number.');
+      setError('Please enter a Registration Number.');
       return;
     }
 
     if (!isValidVitRegistrationNumber(cleaned)) {
       setError(
-        'Invalid VIT Registration Number format. Expected format such as 23MID0283 or 25BBA0017.'
+        'Invalid Registration Number format. Expected format such as 23MID0283 or 25BBA0017.'
       );
       return;
     }
@@ -103,11 +103,11 @@ export function VerifyStudentPage() {
             Welcome to NSS EXC Attendance Portal.
           </h1>
           <p className="mt-1.5 text-sm text-muted">
-            Enter any VIT Registration Number to view NSS EXC credit hours and attendance.
+            Enter any Registration Number to view NSS EXC credit hours and attendance.
           </p>
 
           <div className="mt-5 rounded-lg border border-line bg-canvas px-4 py-3 text-xs text-muted">
-            <span className="text-subtle">Signed-In VIT Email: </span>
+            <span className="text-subtle">Signed-In Email: </span>
             <span className="font-mono font-medium text-ink">{profile?.email}</span>
           </div>
 
@@ -123,7 +123,7 @@ export function VerifyStudentPage() {
 
             <div>
               <label htmlFor="registrationNumber" className="label-text">
-                VIT Registration Number
+                Registration Number
               </label>
               <input
                 id="registrationNumber"
@@ -170,8 +170,8 @@ export function VerifyStudentPage() {
           </form>
 
           <p className="mt-6 border-t border-line pt-5 text-xs leading-relaxed text-subtle">
-            From your signed-in VIT Google account, you can check your own or any other NSS
-            student&rsquo;s EXC credit hours by entering their registration number at any time.
+            From your signed-in institutional Google account, you can check your own or any other
+            NSS student&rsquo;s EXC credit hours by entering their registration number at any time.
           </p>
         </div>
       </main>

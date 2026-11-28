@@ -32,8 +32,8 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   usePageSeo({
-    title: 'NSS Admin Portal | VIT NSS EXC Attendance',
-    description: 'Authorized administration workspace for VIT NSS EXC attendance management.',
+    title: 'NSS Admin Portal | NSS EXC Attendance',
+    description: 'Authorized administration workspace for NSS EXC attendance management.',
     canonicalPath: location.pathname || '/admin',
     noIndex: true,
   });
@@ -163,7 +163,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
             </button>
             <div>
               <p className="text-xs font-medium text-subtle">
-                Vellore Institute of Technology · NSS EXC
+                National Service Scheme · NSS EXC
               </p>
               <p className="text-sm font-semibold text-ink">Service to the Society</p>
             </div>

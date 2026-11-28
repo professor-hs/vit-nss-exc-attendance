@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 
 export const SITE_ORIGIN = 'https://vit-nss-exc-attendance.netlify.app';
-export const SITE_NAME = 'VIT NSS EXC Attendance Management System';
+export const SITE_NAME = 'NSS EXC Attendance Management System';
 export const CONTACT_EMAIL = 'vitnss@vit.ac.in';
 export const CONTACT_PHONE_DISPLAY = '+91 81228 82106';
 export const CONTACT_PHONE_HREF = 'tel:+918122882106';

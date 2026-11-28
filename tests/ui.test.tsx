@@ -28,8 +28,9 @@ describe('Public Pages & Route Protection UI', () => {
     expect(screen.getAllByRole('link', { name: /Administrator Access/i }).length).toBeGreaterThan(
       0
     );
-    expect(screen.getByText(/Illustrative interface preview/i)).toBeInTheDocument();
-    expect(screen.queryByText(/VIT Vellore · Fall 2026–27/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Illustrative interface preview/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Frequently asked questions/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Fall Semester 2026–27/i)).not.toBeInTheDocument();
 
     // Required footer pages verified specifically inside <footer>
     const footer = screen.getByRole('contentinfo');
@@ -132,10 +133,11 @@ describe('Public Pages & Route Protection UI', () => {
       </MemoryRouter>
     );
     expect(screen.getByRole('heading', { name: /Disclaimer/i, level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByText(/DRAFT - REQUIRES INSTITUTIONAL REVIEW/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/DRAFT/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/REQUIRES INSTITUTIONAL REVIEW/i)).not.toBeInTheDocument();
   });
 
-  it('renders Terms and Conditions and Privacy Policy with institutional review markers', () => {
+  it('renders Terms and Conditions and Privacy Policy cleanly without draft markers', () => {
     const { unmount } = render(
       <MemoryRouter>
         <TermsOfServicePage />
@@ -144,7 +146,8 @@ describe('Public Pages & Route Protection UI', () => {
     expect(
       screen.getByRole('heading', { name: /Terms and Conditions/i, level: 1 })
     ).toBeInTheDocument();
-    expect(screen.getAllByText(/DRAFT - REQUIRES INSTITUTIONAL REVIEW/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/DRAFT/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/REQUIRES INSTITUTIONAL REVIEW/i)).not.toBeInTheDocument();
     unmount();
 
     render(
@@ -153,6 +156,7 @@ describe('Public Pages & Route Protection UI', () => {
       </MemoryRouter>
     );
     expect(screen.getByRole('heading', { name: /Privacy Policy/i, level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByText(/DRAFT - REQUIRES INSTITUTIONAL REVIEW/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/DRAFT/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/REQUIRES INSTITUTIONAL REVIEW/i)).not.toBeInTheDocument();
   });
 });

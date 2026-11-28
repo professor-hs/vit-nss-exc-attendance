@@ -4,7 +4,7 @@ import { CONTACT_EMAIL, usePageSeo } from '@/lib/seo';
 
 export function PrivacyPolicyPage() {
   usePageSeo({
-    title: 'Privacy Policy | VIT NSS EXC Attendance Management System',
+    title: 'Privacy Policy | NSS EXC Attendance Management System',
     description:
       'Privacy Policy explaining authentication, Firebase and Netlify hosting, student attendance data usage, cookies, advertising disclosure, and contact details.',
     canonicalPath: '/privacy',
@@ -16,13 +16,12 @@ export function PrivacyPolicyPage() {
       <div className="mx-auto w-full max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
         <article className="card-padded space-y-6 p-6 sm:p-10">
           <header className="border-b border-line pb-6">
-            <span className="inline-block rounded-md border border-warning-border bg-warning-bg px-2.5 py-1 text-xs font-semibold text-warning">
-              DRAFT - REQUIRES INSTITUTIONAL REVIEW
-            </span>
-            <h1 className="mt-4 text-3xl font-semibold tracking-tight text-ink">Privacy Policy</h1>
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-forest">
+              Data Protection &amp; Privacy
+            </p>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Privacy Policy</h1>
             <p className="mt-2 text-sm text-subtle">
-              VIT NSS EXC Attendance Management System — Data Protection, Cookies &amp; Privacy
-              Notice
+              NSS EXC Attendance Management System — Data Protection, Cookies &amp; Privacy Notice
             </p>
           </header>
 
@@ -39,7 +38,7 @@ export function PrivacyPolicyPage() {
                 name, profile picture URL, and Firebase Authentication UID.
               </li>
               <li>
-                <strong>EXC Roster Details:</strong> VIT registration number, student name,
+                <strong>EXC Roster Details:</strong> Student registration number, student name,
                 programme, school/department, academic semester, and assigned NSS faculty
                 coordinator imported by authorized administrators.
               </li>
@@ -59,11 +58,9 @@ export function PrivacyPolicyPage() {
             <h2 className="text-base font-semibold text-ink">2. Google Authentication</h2>
             <p>
               Sign-in is powered by Google OAuth through Firebase Authentication. Student sign-in is
-              restricted on the server to verified{' '}
-              <code className="font-mono text-ink">@vitstudent.ac.in</code> and{' '}
-              <code className="font-mono text-ink">@vit.ac.in</code> Google accounts. Administrator
-              access is additionally verified against server-controlled role permissions. We never
-              receive or store your Google password.
+              restricted on the server to verified institutional student and faculty Google
+              accounts. Administrator access is additionally verified against server-controlled role
+              permissions. We never receive or store your Google password.
             </p>
           </section>
 
@@ -131,10 +128,9 @@ export function PrivacyPolicyPage() {
             <h2 className="text-base font-semibold text-ink">7. Data Retention</h2>
             <p>
               Semester-wise attendance and EXC credit-hour records are retained across academic
-              semesters so students and coordinators can review historical participation. Formal
-              institutional retention timelines, deletion schedules, and designated data-protection
-              governance details are pending institutional sign-off:{' '}
-              <strong>DRAFT - REQUIRES INSTITUTIONAL REVIEW</strong>.
+              semesters so students and coordinators can review historical participation and verify
+              credit-hour summaries. Requests for correction or review of student records may be
+              submitted through our official contact channel below.
             </p>
           </section>
 

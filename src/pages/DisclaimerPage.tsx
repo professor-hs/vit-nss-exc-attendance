@@ -4,9 +4,9 @@ import { CONTACT_EMAIL, usePageSeo } from '@/lib/seo';
 
 export function DisclaimerPage() {
   usePageSeo({
-    title: 'Disclaimer | VIT NSS EXC Attendance Management System',
+    title: 'Disclaimer | NSS EXC Attendance Management System',
     description:
-      'Read the disclaimer regarding attendance records, EXC credit-hour verification, institutional affiliation, and third-party advertisements on the VIT NSS EXC portal.',
+      'Read the disclaimer regarding attendance records, EXC credit-hour verification, institutional affiliation, and third-party advertisements on the NSS EXC portal.',
     canonicalPath: '/disclaimer',
     ogType: 'article',
   });
@@ -16,13 +16,12 @@ export function DisclaimerPage() {
       <div className="mx-auto w-full max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
         <article className="card-padded space-y-6 p-6 sm:p-10">
           <header className="border-b border-line pb-6">
-            <span className="inline-block rounded-md border border-warning-border bg-warning-bg px-2.5 py-1 text-xs font-semibold text-warning">
-              NOTICE · INSTITUTIONAL AFFILIATION &amp; RECORDS REVIEW
-            </span>
-            <h1 className="mt-4 text-3xl font-semibold tracking-tight text-ink">Disclaimer</h1>
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-forest">
+              Informational Notice
+            </p>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Disclaimer</h1>
             <p className="mt-2 text-sm text-subtle">
-              VIT NSS EXC Attendance Management System — Informational Accuracy &amp; Affiliation
-              Notice
+              NSS EXC Attendance Management System — Informational Accuracy &amp; Affiliation Notice
             </p>
           </header>
 
@@ -67,10 +66,9 @@ export function DisclaimerPage() {
             <p>
               Public pages on this website may contain links to external services or display
               third-party advertisements (such as Google AdSense, if enabled). Such links or
-              advertisements do not imply endorsement, sponsorship, or recommendation by NSS,
-              Vellore Institute of Technology, or the portal operators. Advertisements are never
-              placed inside authenticated student dashboards or alongside private student attendance
-              records.
+              advertisements do not imply endorsement, sponsorship, or recommendation by NSS, the
+              institution, or the portal operators. Advertisements are never placed inside
+              authenticated student dashboards or alongside private student attendance records.
             </p>
           </section>
 
@@ -80,10 +78,8 @@ export function DisclaimerPage() {
             </h2>
             <p>
               This portal is maintained to assist with NSS EXC attendance record-keeping and does
-              not misrepresent official institutional ownership or formal endorsement by Vellore
-              Institute of Technology (VIT) unless independently confirmed by authorized university
-              administration.{' '}
-              <strong>DRAFT - REQUIRES INSTITUTIONAL REVIEW</strong>.
+              not misrepresent official institutional ownership or formal endorsement unless
+              independently confirmed through authorized administrative channels.
             </p>
           </section>
 

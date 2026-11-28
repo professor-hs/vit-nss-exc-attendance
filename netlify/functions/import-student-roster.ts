@@ -754,7 +754,7 @@ export const handler: Handler = async (event) => {
           registrationNumber: regNo || '(empty)',
           email,
           reason: 'INVALID_REG_NO',
-          message: 'Invalid VIT registration number format (expected e.g. 23MID0283).',
+          message: 'Invalid registration number format (expected e.g. 23MID0283).',
         });
         return;
       }
@@ -765,7 +765,7 @@ export const handler: Handler = async (event) => {
           registrationNumber: regNo,
           email,
           reason: 'INVALID_EMAIL_DOMAIN',
-          message: 'If provided, email must be a valid @vitstudent.ac.in or @vit.ac.in address.',
+          message: 'If provided, email must be a valid institutional address.',
         });
         return;
       }
@@ -787,7 +787,7 @@ export const handler: Handler = async (event) => {
           registrationNumber: regNo,
           email,
           reason: 'DUPLICATE_EMAIL',
-          message: 'Duplicate VIT email address in this upload.',
+          message: 'Duplicate institutional email address in this upload.',
         });
         return;
       }
